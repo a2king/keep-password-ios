@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSCameraUsageDescription</key>
+	<string>扫描验证码和 Keep Password 设备配对二维码。</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>通过 Face ID 解锁 Keep Password 保险库。</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Keep Password 恢复密钥</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.keeppassword.key</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>kpkey</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Keep Password 加密备份</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.keeppassword.backup</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>kpbackup</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>VaultKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)com.keeppassword.app.shared</string>
+	<key>VaultSyncBaseURL</key>
+	<string>$(KEEP_PASSWORD_SYNC_URL)</string>
+</dict>
+</plist>

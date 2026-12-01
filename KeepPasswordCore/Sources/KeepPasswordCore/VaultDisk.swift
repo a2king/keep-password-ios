@@ -1,0 +1,339 @@
+import CryptoKit
+import LocalAuthentication
+import Foundation
+import Security
+
+public struct OpenVault: Sendable {
+    public let key: VaultKey
+    public var payload: VaultPayload
+
+    public init(key: VaultKey, payload: VaultPayload) {
+        self.key = key
+        self.payload = payload
+    }
+}
+
+public struct VaultDisk: Sendable {
+    private let file: URL
+    public static let minimumShortKeyLength = 4
+
+    public static func validNewShortKey(_ value: String) -> Bool {
+        value.count >= minimumShortKeyLength && value.utf8.count <= 4096 &&
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private static let shortAAD = "keep-password/short-unlock/v1"
+
+    public init() throws {
+        guard let directory = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: AppGroupProbe.identifier
+        ) else { throw VaultError.unavailable }
+        self.init(directory: directory)
+    }
+
+    public static func appPrivate() throws -> Self {
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                  appropriateFor: nil, create: true)
+        var directory = support.appending(path: "KeepPassword", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+        return Self(directory: directory)
+    }
+
+    init(directory: URL) {
+        file = directory.appending(path: "vault.kp", directoryHint: .notDirectory)
+    }
+
+    public var exists: Bool { FileManager.default.fileExists(atPath: file.path) }
+
+    public func create(shortKey: String, key: VaultKey? = nil, payload: VaultPayload = .init()) throws -> OpenVault {
+        guard !exists else { throw VaultError.alreadyExists }
+        let session = try OpenVault(key: key ?? .generate(), payload: payload)
+        let document = try makeDocument(session, shortKey: shortKey)
+        try write(document, exclusive: true)
+        return session
+    }
+
+    public func unlock(shortKey: String) throws -> OpenVault {
+        let document = try read()
+        let key = try document.wrap.open(using: document.kdf.derive(shortKey), aad: Self.shortAAD)
+        return try open(document, key: VaultKey(bytes: key))
+    }
+
+    public func unlock(key: VaultKey) throws -> OpenVault { try open(read(), key: key) }
+
+    public func save(_ session: OpenVault) throws {
+        var document = try read()
+        guard document.keyId == session.key.id else { throw VaultError.wrongKey }
+        document.backup = try VaultArchive.seal(session.payload, key: session.key)
+        try write(document)
+    }
+
+    public func replace(_ session: OpenVault, shortKey: String) throws {
+        guard exists else { throw VaultError.noVault }
+        let document = try makeDocument(session, shortKey: shortKey)
+        let previous = try read()
+        try JSONEncoder().encode(previous.backup).write(
+            to: file.deletingLastPathComponent().appending(path: "previous.kpbackup"),
+            options: Self.protectedWrite
+        )
+        try write(document)
+    }
+
+    private func open(_ document: LocalVaultDocument, key: VaultKey) throws -> OpenVault {
+        guard document.keyId == key.id else { throw VaultError.wrongKey }
+        return try OpenVault(key: key, payload: document.backup.open(key: key))
+    }
+
+    private func makeDocument(_ session: OpenVault, shortKey: String) throws -> LocalVaultDocument {
+        guard Self.validNewShortKey(shortKey) else { throw VaultError.invalidShortKey }
+        let kdf = try VaultKDF.create()
+        let wrap = try VaultCipher.seal(session.key.bytes, using: kdf.derive(shortKey), aad: Self.shortAAD)
+        return try LocalVaultDocument(
+            keyId: session.key.id, kdf: kdf, wrap: wrap,
+            backup: VaultArchive.seal(session.payload, key: session.key)
+        )
+    }
+
+    private func read() throws -> LocalVaultDocument {
+        guard exists else { throw VaultError.noVault }
+        let bytes = try Self.readBounded(file)
+        let document = try JSONDecoder().decode(LocalVaultDocument.self, from: bytes)
+        guard document.version == 3 else { throw VaultError.invalidData }
+        return document
+    }
+
+    private func write(_ document: LocalVaultDocument, exclusive: Bool = false) throws {
+        let bytes = try JSONEncoder().encode(document)
+        if exclusive {
+            // Link a complete temporary file into place without overwriting an existing vault.
+            let temporary = file.deletingLastPathComponent().appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            try bytes.write(to: temporary, options: Self.protectedWrite)
+            try FileManager.default.linkItem(at: temporary, to: file)
+        } else {
+            try bytes.write(to: file, options: Self.protectedWrite)
+        }
+    }
+
+    public static func readBounded(_ file: URL, limit: Int = 24 * 1024 * 1024) throws -> Data {
+        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= limit else { throw VaultError.tooLarge }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let bytes = try handle.read(upToCount: limit + 1) ?? Data()
+        guard bytes.count <= limit else { throw VaultError.tooLarge }
+        return bytes
+    }
+
+    private static var protectedWrite: Data.WritingOptions {
+        #if os(iOS)
+        [.atomic, .completeFileProtection]
+        #else
+        [.atomic]
+        #endif
+    }
+}
+
+private struct LocalVaultDocument: Codable {
+    var version = 3
+    let keyId: String
+    let kdf: VaultKDF
+    let wrap: VaultCipher
+    var backup: VaultArchive
+}
+
+public struct VaultArchive: Codable, Sendable {
+    let format: String
+    let version: Int
+    let account: String
+    let cipher: VaultCipher
+    let kdf: VaultKDF?
+    let passwordWrap: VaultCipher?
+
+    static func seal(_ payload: VaultPayload, key: VaultKey) throws -> Self {
+        let cipher = try VaultCipher.seal(
+            JSONEncoder().encode(payload), using: SymmetricKey(data: key.bytes),
+            aad: "keep-password/payload/v3|"
+        )
+        return Self(format: "keep-password-backup", version: 3, account: "", cipher: cipher,
+                    kdf: nil, passwordWrap: nil)
+    }
+
+    public static func export(_ payload: VaultPayload, key: VaultKey) throws -> Data {
+        try JSONEncoder().encode(seal(payload, key: key))
+    }
+
+    public init(file: Data) throws {
+        guard file.count <= 24 * 1024 * 1024 else { throw VaultError.tooLarge }
+        self = try JSONDecoder().decode(Self.self, from: file)
+        guard ["keep-password-vault", "keep-password-backup"].contains(format),
+              [2, 3].contains(version), account.utf16.count <= 256 else { throw VaultError.invalidData }
+    }
+
+    private init(format: String, version: Int, account: String, cipher: VaultCipher,
+                 kdf: VaultKDF?, passwordWrap: VaultCipher?) {
+        self.format = format
+        self.version = version
+        self.account = account
+        self.cipher = cipher
+        self.kdf = kdf
+        self.passwordWrap = passwordWrap
+    }
+
+    public func open(key: VaultKey) throws -> VaultPayload {
+        let data = try cipher.open(using: SymmetricKey(data: key.bytes),
+                                   aad: "keep-password/payload/v\(version)|\(account)")
+        return try JSONDecoder().decode(VaultPayload.self, from: data)
+    }
+
+    public var isLegacyPasswordWrapped: Bool { version == 2 && kdf != nil && passwordWrap != nil }
+
+    public func open(masterPassword: String) throws -> OpenVault {
+        guard version == 2, let kdf, let passwordWrap,
+              passwordWrap.ciphertext.count == 32 else { throw VaultError.invalidData }
+        let bytes = try passwordWrap.open(using: kdf.derive(masterPassword),
+                                          aad: "keep-password/password-wrap/v2|\(account)")
+        let key = try VaultKey(bytes: bytes)
+        return try OpenVault(key: key, payload: open(key: key))
+    }
+}
+
+public enum DeviceUnlockError: LocalizedError {
+    case notEnabled
+    case passcodeRequired
+    case cancelled
+    case authenticationFailed
+    case keychain(OSStatus)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notEnabled: "这台设备尚未启用设备解锁。请先用短密钥进入 App，再到「首页 → 设置」打开 Face ID / Touch ID 解锁开关。"
+        case .passcodeRequired: "请先在 iPhone 设置中启用设备密码，再回到 Keep Password 启用设备解锁。"
+        case .cancelled: "已取消设备认证。"
+        case .authenticationFailed: "设备认证未通过，请重试或使用短密钥。"
+        case .keychain(let status): "设备解锁无法访问钥匙串（错误 \(status)）。请使用短密钥进入 App。"
+        }
+    }
+
+    static func fromKeychainStatus(_ status: OSStatus) -> Self {
+        switch status {
+        case errSecUserCanceled: .cancelled
+        case errSecAuthFailed: .authenticationFailed
+        default: .keychain(status)
+        }
+    }
+}
+
+public enum VaultKeychain {
+    private static let service = "com.keeppassword.app"
+
+    public static func write(_ data: Data, account: String, protected: Bool = false, shared: Bool = false) throws {
+        var item = try query(account: account, shared: shared)
+        let access = protected ? kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly : kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        var attributes: [String: Any] = [kSecValueData as String: data]
+        if protected {
+            guard let control = SecAccessControlCreateWithFlags(nil, access, .userPresence, nil) else {
+                throw VaultError.unavailable
+            }
+            attributes[kSecAttrAccessControl as String] = control
+        } else {
+            attributes[kSecAttrAccessible as String] = access
+        }
+        item.merge(attributes) { _, value in value }
+        let status = SecItemAdd(item as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            let selector = try query(account: account, shared: shared)
+            let updateStatus = SecItemUpdate(selector as CFDictionary, attributes as CFDictionary)
+            if updateStatus != errSecSuccess { try throwKeychainError(updateStatus, forDeviceUnlock: protected) }
+        } else if status != errSecSuccess {
+            try throwKeychainError(status, forDeviceUnlock: protected)
+        }
+    }
+
+    public static func read(account: String, shared: Bool = false, prompt: String? = nil) throws -> Data? {
+        var item = try query(account: account, shared: shared)
+        item[kSecReturnData as String] = true
+        item[kSecMatchLimit as String] = kSecMatchLimitOne
+        if let prompt {
+            let context = LAContext()
+            context.localizedReason = prompt
+            item[kSecUseAuthenticationContext as String] = context
+        }
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(item as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        if status != errSecSuccess { try throwKeychainError(status, forDeviceUnlock: prompt != nil) }
+        guard let data = result as? Data else { throw VaultError.unavailable }
+        return data
+    }
+
+    public static func delete(account: String, shared: Bool = false) throws {
+        let item = try query(account: account, shared: shared)
+        let status = SecItemDelete(item as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw VaultError.unavailable }
+    }
+
+    public static let biometricAccount = "vault-device-unlock"
+
+    public static func isDeviceUnlockEnabled(shared: Bool = true) throws -> Bool {
+        var item = try query(account: biometricAccount, shared: shared)
+        item[kSecReturnAttributes as String] = true
+        item[kSecMatchLimit as String] = kSecMatchLimitOne
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        item[kSecUseAuthenticationContext as String] = context
+        var attributes: CFTypeRef?
+        let status = SecItemCopyMatching(item as CFDictionary, &attributes)
+        switch status {
+        case errSecSuccess, errSecInteractionNotAllowed:
+            return true
+        case errSecItemNotFound:
+            return false
+        default:
+            throw DeviceUnlockError.fromKeychainStatus(status)
+        }
+    }
+
+    public static func deviceKey(shared: Bool = true) throws -> VaultKey {
+        guard let bytes = try read(account: biometricAccount, shared: shared, prompt: "解锁 Keep Password 保险库") else {
+            throw DeviceUnlockError.notEnabled
+        }
+        return try VaultKey(bytes: bytes)
+    }
+
+    public static func enableDeviceKey(_ key: VaultKey, shared: Bool = true) throws {
+        #if os(iOS)
+        let context = LAContext()
+        var error: NSError?
+        if !context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) {
+            if error?.code == LAError.passcodeNotSet.rawValue {
+                throw DeviceUnlockError.passcodeRequired
+            }
+            throw DeviceUnlockError.authenticationFailed
+        }
+        #endif
+        try write(key.bytes, account: biometricAccount, protected: true, shared: shared)
+    }
+
+    private static func throwKeychainError(_ status: OSStatus, forDeviceUnlock: Bool) throws -> Never {
+        if forDeviceUnlock { throw DeviceUnlockError.fromKeychainStatus(status) }
+        throw VaultError.unavailable
+    }
+
+    private static func query(account: String, shared: Bool) throws -> [String: Any] {
+        var item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        if shared {
+            guard let group = Bundle.main.object(forInfoDictionaryKey: "VaultKeychainGroup") as? String,
+                  !group.isEmpty else { throw VaultError.unavailable }
+            item[kSecAttrAccessGroup as String] = group
+        }
+        return item
+    }
+}

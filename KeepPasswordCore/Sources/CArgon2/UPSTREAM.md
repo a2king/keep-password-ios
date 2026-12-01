@@ -1,0 +1,1 @@
+Argon2 reference implementation from the upstream [20190702 tag](https://github.com/P-H-C/phc-winner-argon2/tree/62358ba2123abd17fccf2a108a301d4b52c01a7c). The package builds the upstream portable C implementation with `ARGON2_NO_THREADS`. Licensing terms are in LICENSE.

@@ -1,0 +1,11 @@
+name: Keep Password Core
+on:
+  push:
+  pull_request:
+jobs:
+  core:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run vault and protocol tests
+        run: swift test --package-path KeepPasswordCore

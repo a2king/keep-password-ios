@@ -1,0 +1,679 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0713D655E2A45C2B2972E251 /* ToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6F49D80E3719D5FCE94D278 /* ToolsView.swift */; };
+		0AB42878C069B06E7401D76B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2B4C40C74708E5C2B2A0922C /* Assets.xcassets */; };
+		0CEA3C42D197F362D93DF8CC /* QRView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B6363DBAA0B88F8AF211378 /* QRView.swift */; };
+		1D3970A8C25293636E8DD78D /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E85F2443A668DC30B29A42D5 /* PairingView.swift */; };
+		23076B4A26FB43BA8EA07A0B /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A77DA9A13CFFCFC2B2E6691C /* SearchView.swift */; };
+		3997742AAF75B86C7E927CD4 /* KeepPasswordCore in Frameworks */ = {isa = PBXBuildFile; productRef = C5764DB076F2DF4B1ED20AFD /* KeepPasswordCore */; };
+		3D0DC1B99BDC3ED9FAA32791 /* KeepPasswordCore in Frameworks */ = {isa = PBXBuildFile; productRef = FDF787F1E960D330E16A7B99 /* KeepPasswordCore */; };
+		435C56DBBC7D29AF9ECF01F8 /* ItemEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97D65485CBECD0FAFDE57C69 /* ItemEditorView.swift */; };
+		446F7085BEB65DDB837B77A1 /* ItemsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69FD36B329DA2E4E26A153F0 /* ItemsView.swift */; };
+		4DB3C08066C64899578180ED /* CredentialProviderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 147FEC286D046C58512C5165 /* CredentialProviderViewController.swift */; };
+		51AB3BA0CC4A23D7F334A8BB /* VaultSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64855529159ED65D62FCC527 /* VaultSettingsView.swift */; };
+		5AA706CB816B02B6A4E2A178 /* ItemRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59BC53AB624602EE375E34A6 /* ItemRow.swift */; };
+		5EE021075766C4DDB24F50C8 /* ObjectRestoreOnboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F7F8AF03B678C89DC33EA96 /* ObjectRestoreOnboarding.swift */; };
+		70819D954C172517689AE45B /* OTPListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD15D1B8FBA5D9D0A3520141 /* OTPListView.swift */; };
+		7751F0CE34538640621F0974 /* ItemEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97D65485CBECD0FAFDE57C69 /* ItemEditorView.swift */; };
+		7894E1AEF644E89FC1AB785F /* ItemRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59BC53AB624602EE375E34A6 /* ItemRow.swift */; };
+		78E5651BE67DC9E8A749EBD8 /* TransferView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C6E8F6B9DCB5ECE3963759D /* TransferView.swift */; };
+		7BC9039DFA5787C5C1914470 /* ObjectBackupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 454C8C606F589E53123DFAF6 /* ObjectBackupView.swift */; };
+		8271C8F568DDF0425AD70B2B /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E220CDE16FD00646BCDCC0B2 /* HomeView.swift */; };
+		849BD7AD6B0020A1733FC60A /* VaultTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = B604F41D9AF23399AD5E9722 /* VaultTabs.swift */; };
+		89D0D65C91DE41E7C4CDFD16 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A77DA9A13CFFCFC2B2E6691C /* SearchView.swift */; };
+		8DED98E474B06E11D6EC2914 /* ToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6F49D80E3719D5FCE94D278 /* ToolsView.swift */; };
+		962215FCACFA1D0982A2E591 /* ItemDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E6BA38B165590634C34735 /* ItemDetailView.swift */; };
+		9DAD9BAE3729156E51C2C540 /* ObjectRestoreOnboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F7F8AF03B678C89DC33EA96 /* ObjectRestoreOnboarding.swift */; };
+		9F4DADCEF9B78FD16CBFD476 /* KeepPasswordApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FE3FB34D115B6D64A504276 /* KeepPasswordApp.swift */; };
+		A315813AC8DFCF0A570B9B27 /* ObjectBackupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 454C8C606F589E53123DFAF6 /* ObjectBackupView.swift */; };
+		A4835B1FA1DDCFC077508418 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9749BD04BFEE30DC6CC34D9 /* WelcomeView.swift */; };
+		A565A1916F836356FF579CC0 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9749BD04BFEE30DC6CC34D9 /* WelcomeView.swift */; };
+		AE540DB9BD5BBC8024D6D80E /* OTPListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD15D1B8FBA5D9D0A3520141 /* OTPListView.swift */; };
+		B2F3F13D41B3125C5D0CE096 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2B4C40C74708E5C2B2A0922C /* Assets.xcassets */; };
+		B3AFF788E02AC6ECAA0784A2 /* KeepPasswordApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FE3FB34D115B6D64A504276 /* KeepPasswordApp.swift */; };
+		B49C8AD6807EC4D9A63CF7BC /* AutofillIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84CA8CE31E68F1740272A0A4 /* AutofillIndex.swift */; };
+		C2D90E0F2B3C7E9767EE1B2C /* ItemsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69FD36B329DA2E4E26A153F0 /* ItemsView.swift */; };
+		C302A9FBCDD2E6C5E5E8752E /* ItemDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E6BA38B165590634C34735 /* ItemDetailView.swift */; };
+		C61EA21BB0C879948A6F76B1 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E85F2443A668DC30B29A42D5 /* PairingView.swift */; };
+		C6C2037528AB64343AE5BD84 /* QRView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B6363DBAA0B88F8AF211378 /* QRView.swift */; };
+		CDAD693D92C14062B181104F /* AutofillIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84CA8CE31E68F1740272A0A4 /* AutofillIndex.swift */; };
+		D42289DA6C4E71D2B1B1788F /* KeepPasswordAutoFill.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 0F1E373DDFA975158A4B73EF /* KeepPasswordAutoFill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E273794A64EB894C4BDBA9A7 /* TransferView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C6E8F6B9DCB5ECE3963759D /* TransferView.swift */; };
+		E622321AA8A5E886EF1E0E2E /* VaultSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64855529159ED65D62FCC527 /* VaultSettingsView.swift */; };
+		E7DE6102D88D613B6C7612A7 /* VaultState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 833ACF363E5D5CCB2152B484 /* VaultState.swift */; };
+		E9D9C28D6FED8791F878FAF1 /* KeepPasswordCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0D4D1F7D5A6B211A7BFC43B0 /* KeepPasswordCore */; };
+		F18186B0B512D3663A2FA5C5 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E220CDE16FD00646BCDCC0B2 /* HomeView.swift */; };
+		F7F46E7C27B29D3204D6A775 /* VaultState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 833ACF363E5D5CCB2152B484 /* VaultState.swift */; };
+		FF43B7B02D023668E9FC686D /* VaultTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = B604F41D9AF23399AD5E9722 /* VaultTabs.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		40254F7E966C084D05491FFC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 985959785319747668373CC6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C92D23B08AC01E351073C2BB;
+			remoteInfo = KeepPasswordAutoFill;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		1491884B686C21770A043C0F /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				D42289DA6C4E71D2B1B1788F /* KeepPasswordAutoFill.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		0F1E373DDFA975158A4B73EF /* KeepPasswordAutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeepPasswordAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		147FEC286D046C58512C5165 /* CredentialProviderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProviderViewController.swift; sourceTree = "<group>"; };
+		2B4C40C74708E5C2B2A0922C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		2FE3FB34D115B6D64A504276 /* KeepPasswordApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepPasswordApp.swift; sourceTree = "<group>"; };
+		3C6E8F6B9DCB5ECE3963759D /* TransferView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferView.swift; sourceTree = "<group>"; };
+		454C8C606F589E53123DFAF6 /* ObjectBackupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectBackupView.swift; sourceTree = "<group>"; };
+		59BC53AB624602EE375E34A6 /* ItemRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemRow.swift; sourceTree = "<group>"; };
+		5F7F8AF03B678C89DC33EA96 /* ObjectRestoreOnboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectRestoreOnboarding.swift; sourceTree = "<group>"; };
+		60E6BA38B165590634C34735 /* ItemDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemDetailView.swift; sourceTree = "<group>"; };
+		6174B2CB231AA9F442BEC3A2 /* KeepPassword.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KeepPassword.entitlements; sourceTree = "<group>"; };
+		64855529159ED65D62FCC527 /* VaultSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultSettingsView.swift; sourceTree = "<group>"; };
+		69FD36B329DA2E4E26A153F0 /* ItemsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemsView.swift; sourceTree = "<group>"; };
+		6AC4EB0FC106617A5C09F7A0 /* KeepPassword.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KeepPassword.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		6C2EDDAB091BC751A6F058D5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		7B6363DBAA0B88F8AF211378 /* QRView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRView.swift; sourceTree = "<group>"; };
+		833ACF363E5D5CCB2152B484 /* VaultState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultState.swift; sourceTree = "<group>"; };
+		84CA8CE31E68F1740272A0A4 /* AutofillIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutofillIndex.swift; sourceTree = "<group>"; };
+		97D65485CBECD0FAFDE57C69 /* ItemEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemEditorView.swift; sourceTree = "<group>"; };
+		A69AC8CED2840C095426FC1B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A6AC668C4C543F7225AB3EDC /* KeepPasswordAutoFill.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KeepPasswordAutoFill.entitlements; sourceTree = "<group>"; };
+		A77DA9A13CFFCFC2B2E6691C /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
+		AB45FB1056D0ACE4F1C51B66 /* KeepPasswordPersonal.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KeepPasswordPersonal.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B604F41D9AF23399AD5E9722 /* VaultTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultTabs.swift; sourceTree = "<group>"; };
+		B9749BD04BFEE30DC6CC34D9 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
+		D6F49D80E3719D5FCE94D278 /* ToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolsView.swift; sourceTree = "<group>"; };
+		E220CDE16FD00646BCDCC0B2 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		E85F2443A668DC30B29A42D5 /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
+		FD15D1B8FBA5D9D0A3520141 /* OTPListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OTPListView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		D97BEB07AA8DF263A30C4D23 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3997742AAF75B86C7E927CD4 /* KeepPasswordCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DF3ED9B76C8EE6D7D3BCB45D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3D0DC1B99BDC3ED9FAA32791 /* KeepPasswordCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F303C1573CF669016589DF1F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E9D9C28D6FED8791F878FAF1 /* KeepPasswordCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0BB0765602CC9BA993BEA866 = {
+			isa = PBXGroup;
+			children = (
+				D4E38914772EC01FE94D99FA /* KeepPassword */,
+				DFA609055AA7AC41FC6D1974 /* KeepPasswordAutoFill */,
+				4EDC8BFAFC6BD936B849F38C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		120636FAADA3CB79E55C0449 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				84CA8CE31E68F1740272A0A4 /* AutofillIndex.swift */,
+				2FE3FB34D115B6D64A504276 /* KeepPasswordApp.swift */,
+				833ACF363E5D5CCB2152B484 /* VaultState.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		4EDC8BFAFC6BD936B849F38C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				6AC4EB0FC106617A5C09F7A0 /* KeepPassword.app */,
+				0F1E373DDFA975158A4B73EF /* KeepPasswordAutoFill.appex */,
+				AB45FB1056D0ACE4F1C51B66 /* KeepPasswordPersonal.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D4E38914772EC01FE94D99FA /* KeepPassword */ = {
+			isa = PBXGroup;
+			children = (
+				120636FAADA3CB79E55C0449 /* App */,
+				E53FC19E1C55DB74BD5C2791 /* DesignSystem */,
+				D950052FE4B355198E9E8A5C /* Features */,
+				A69AC8CED2840C095426FC1B /* Info.plist */,
+				6174B2CB231AA9F442BEC3A2 /* KeepPassword.entitlements */,
+			);
+			path = KeepPassword;
+			sourceTree = "<group>";
+		};
+		D950052FE4B355198E9E8A5C /* Features */ = {
+			isa = PBXGroup;
+			children = (
+				E220CDE16FD00646BCDCC0B2 /* HomeView.swift */,
+				60E6BA38B165590634C34735 /* ItemDetailView.swift */,
+				97D65485CBECD0FAFDE57C69 /* ItemEditorView.swift */,
+				69FD36B329DA2E4E26A153F0 /* ItemsView.swift */,
+				FD15D1B8FBA5D9D0A3520141 /* OTPListView.swift */,
+				454C8C606F589E53123DFAF6 /* ObjectBackupView.swift */,
+				5F7F8AF03B678C89DC33EA96 /* ObjectRestoreOnboarding.swift */,
+				E85F2443A668DC30B29A42D5 /* PairingView.swift */,
+				7B6363DBAA0B88F8AF211378 /* QRView.swift */,
+				A77DA9A13CFFCFC2B2E6691C /* SearchView.swift */,
+				D6F49D80E3719D5FCE94D278 /* ToolsView.swift */,
+				3C6E8F6B9DCB5ECE3963759D /* TransferView.swift */,
+				64855529159ED65D62FCC527 /* VaultSettingsView.swift */,
+				B604F41D9AF23399AD5E9722 /* VaultTabs.swift */,
+				B9749BD04BFEE30DC6CC34D9 /* WelcomeView.swift */,
+			);
+			path = Features;
+			sourceTree = "<group>";
+		};
+		DFA609055AA7AC41FC6D1974 /* KeepPasswordAutoFill */ = {
+			isa = PBXGroup;
+			children = (
+				147FEC286D046C58512C5165 /* CredentialProviderViewController.swift */,
+				6C2EDDAB091BC751A6F058D5 /* Info.plist */,
+				A6AC668C4C543F7225AB3EDC /* KeepPasswordAutoFill.entitlements */,
+			);
+			path = KeepPasswordAutoFill;
+			sourceTree = "<group>";
+		};
+		E53FC19E1C55DB74BD5C2791 /* DesignSystem */ = {
+			isa = PBXGroup;
+			children = (
+				2B4C40C74708E5C2B2A0922C /* Assets.xcassets */,
+				59BC53AB624602EE375E34A6 /* ItemRow.swift */,
+			);
+			path = DesignSystem;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		1E1DF5238874423692C95095 /* KeepPasswordPersonal */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F00E05A899F8558811F96DC2 /* Build configuration list for PBXNativeTarget "KeepPasswordPersonal" */;
+			buildPhases = (
+				62913DCA213429E784395635 /* Sources */,
+				D97BEB07AA8DF263A30C4D23 /* Frameworks */,
+				59287749E6EB5D95A70FD27C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KeepPasswordPersonal;
+			packageProductDependencies = (
+				C5764DB076F2DF4B1ED20AFD /* KeepPasswordCore */,
+			);
+			productName = KeepPasswordPersonal;
+			productReference = AB45FB1056D0ACE4F1C51B66 /* KeepPasswordPersonal.app */;
+			productType = "com.apple.product-type.application";
+		};
+		45D0B9E3CF291C77A6252BA5 /* KeepPassword */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DF55B0671659A48EE2614943 /* Build configuration list for PBXNativeTarget "KeepPassword" */;
+			buildPhases = (
+				8F9C150FDA8F9D4E050DD6B5 /* Sources */,
+				DF3ED9B76C8EE6D7D3BCB45D /* Frameworks */,
+				95FA15F21BAE9AF5ABAE779E /* Resources */,
+				1491884B686C21770A043C0F /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C5B9173C3B08F85CF5FD10A3 /* PBXTargetDependency */,
+			);
+			name = KeepPassword;
+			packageProductDependencies = (
+				FDF787F1E960D330E16A7B99 /* KeepPasswordCore */,
+			);
+			productName = KeepPassword;
+			productReference = 6AC4EB0FC106617A5C09F7A0 /* KeepPassword.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C92D23B08AC01E351073C2BB /* KeepPasswordAutoFill */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B3C98C8DB9891DFB2938A73C /* Build configuration list for PBXNativeTarget "KeepPasswordAutoFill" */;
+			buildPhases = (
+				5A0DE51829529F7453CAE29B /* Sources */,
+				F303C1573CF669016589DF1F /* Frameworks */,
+				295FEF47907E0588148BC08A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KeepPasswordAutoFill;
+			packageProductDependencies = (
+				0D4D1F7D5A6B211A7BFC43B0 /* KeepPasswordCore */,
+			);
+			productName = KeepPasswordAutoFill;
+			productReference = 0F1E373DDFA975158A4B73EF /* KeepPasswordAutoFill.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		985959785319747668373CC6 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				TargetAttributes = {
+					45D0B9E3CF291C77A6252BA5 = {
+						SystemCapabilities = {
+							com.apple.ApplicationGroups.iOS = {
+								enabled = 1;
+							};
+							com.apple.AutoFillCredentialProvider = {
+								enabled = 1;
+							};
+						};
+					};
+					C92D23B08AC01E351073C2BB = {
+						SystemCapabilities = {
+							com.apple.ApplicationGroups.iOS = {
+								enabled = 1;
+							};
+							com.apple.AutoFillCredentialProvider = {
+								enabled = 1;
+							};
+						};
+					};
+				};
+			};
+			buildConfigurationList = 9CFF64D8AE28E83EB00193AA /* Build configuration list for PBXProject "KeepPassword" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				en,
+				Base,
+			);
+			mainGroup = 0BB0765602CC9BA993BEA866;
+			packageReferences = (
+				2C1FD1FEB274B952E4F2C716 /* XCLocalSwiftPackageReference "KeepPasswordCore" */,
+			);
+			productRefGroup = 4EDC8BFAFC6BD936B849F38C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				45D0B9E3CF291C77A6252BA5 /* KeepPassword */,
+				C92D23B08AC01E351073C2BB /* KeepPasswordAutoFill */,
+				1E1DF5238874423692C95095 /* KeepPasswordPersonal */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		295FEF47907E0588148BC08A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		59287749E6EB5D95A70FD27C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0AB42878C069B06E7401D76B /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		95FA15F21BAE9AF5ABAE779E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2F3F13D41B3125C5D0CE096 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5A0DE51829529F7453CAE29B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4DB3C08066C64899578180ED /* CredentialProviderViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		62913DCA213429E784395635 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B49C8AD6807EC4D9A63CF7BC /* AutofillIndex.swift in Sources */,
+				9F4DADCEF9B78FD16CBFD476 /* KeepPasswordApp.swift in Sources */,
+				E7DE6102D88D613B6C7612A7 /* VaultState.swift in Sources */,
+				7894E1AEF644E89FC1AB785F /* ItemRow.swift in Sources */,
+				F18186B0B512D3663A2FA5C5 /* HomeView.swift in Sources */,
+				962215FCACFA1D0982A2E591 /* ItemDetailView.swift in Sources */,
+				435C56DBBC7D29AF9ECF01F8 /* ItemEditorView.swift in Sources */,
+				C2D90E0F2B3C7E9767EE1B2C /* ItemsView.swift in Sources */,
+				70819D954C172517689AE45B /* OTPListView.swift in Sources */,
+				7BC9039DFA5787C5C1914470 /* ObjectBackupView.swift in Sources */,
+				9DAD9BAE3729156E51C2C540 /* ObjectRestoreOnboarding.swift in Sources */,
+				C61EA21BB0C879948A6F76B1 /* PairingView.swift in Sources */,
+				C6C2037528AB64343AE5BD84 /* QRView.swift in Sources */,
+				23076B4A26FB43BA8EA07A0B /* SearchView.swift in Sources */,
+				0713D655E2A45C2B2972E251 /* ToolsView.swift in Sources */,
+				E273794A64EB894C4BDBA9A7 /* TransferView.swift in Sources */,
+				51AB3BA0CC4A23D7F334A8BB /* VaultSettingsView.swift in Sources */,
+				849BD7AD6B0020A1733FC60A /* VaultTabs.swift in Sources */,
+				A4835B1FA1DDCFC077508418 /* WelcomeView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8F9C150FDA8F9D4E050DD6B5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CDAD693D92C14062B181104F /* AutofillIndex.swift in Sources */,
+				B3AFF788E02AC6ECAA0784A2 /* KeepPasswordApp.swift in Sources */,
+				F7F46E7C27B29D3204D6A775 /* VaultState.swift in Sources */,
+				5AA706CB816B02B6A4E2A178 /* ItemRow.swift in Sources */,
+				8271C8F568DDF0425AD70B2B /* HomeView.swift in Sources */,
+				C302A9FBCDD2E6C5E5E8752E /* ItemDetailView.swift in Sources */,
+				7751F0CE34538640621F0974 /* ItemEditorView.swift in Sources */,
+				446F7085BEB65DDB837B77A1 /* ItemsView.swift in Sources */,
+				AE540DB9BD5BBC8024D6D80E /* OTPListView.swift in Sources */,
+				A315813AC8DFCF0A570B9B27 /* ObjectBackupView.swift in Sources */,
+				5EE021075766C4DDB24F50C8 /* ObjectRestoreOnboarding.swift in Sources */,
+				1D3970A8C25293636E8DD78D /* PairingView.swift in Sources */,
+				0CEA3C42D197F362D93DF8CC /* QRView.swift in Sources */,
+				89D0D65C91DE41E7C4CDFD16 /* SearchView.swift in Sources */,
+				8DED98E474B06E11D6EC2914 /* ToolsView.swift in Sources */,
+				78E5651BE67DC9E8A749EBD8 /* TransferView.swift in Sources */,
+				E622321AA8A5E886EF1E0E2E /* VaultSettingsView.swift in Sources */,
+				FF43B7B02D023668E9FC686D /* VaultTabs.swift in Sources */,
+				A565A1916F836356FF579CC0 /* WelcomeView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C5B9173C3B08F85CF5FD10A3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C92D23B08AC01E351073C2BB /* KeepPasswordAutoFill */;
+			targetProxy = 40254F7E966C084D05491FFC /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		06D9FAC4492C016BD6137653 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		06F3A539D91E2474CA7B20D9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KeepPassword/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Keep Password 测试版";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				KEEP_PASSWORD_SYNC_URL = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = work.keeppassword.ios.personal;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) PERSONAL_TEAM_BUILD";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		568CA33C58687D9D5BC29BC4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = KeepPassword/KeepPassword.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KeepPassword/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Keep Password";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				KEEP_PASSWORD_SYNC_URL = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.keeppassword.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+		B7DB3857FF29A9F1E73297CC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KeepPasswordAutoFill/KeepPasswordAutoFill.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KeepPasswordAutoFill/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Keep Password";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.keeppassword.app.autofill;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+		C6E8F7B1E21E6DF1D0F14A11 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KeepPassword/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Keep Password 测试版";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				KEEP_PASSWORD_SYNC_URL = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = work.keeppassword.ios.personal;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) PERSONAL_TEAM_BUILD";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+		E20609128BE34B268B1C1700 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		E5FF1907153F0850727C4211 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = KeepPassword/KeepPassword.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KeepPassword/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Keep Password";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				KEEP_PASSWORD_SYNC_URL = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.keeppassword.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		F6EA1DDD7040965D3C28F324 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KeepPasswordAutoFill/KeepPasswordAutoFill.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KeepPasswordAutoFill/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Keep Password";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.keeppassword.app.autofill;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		9CFF64D8AE28E83EB00193AA /* Build configuration list for PBXProject "KeepPassword" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E20609128BE34B268B1C1700 /* Debug */,
+				06D9FAC4492C016BD6137653 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B3C98C8DB9891DFB2938A73C /* Build configuration list for PBXNativeTarget "KeepPasswordAutoFill" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F6EA1DDD7040965D3C28F324 /* Debug */,
+				B7DB3857FF29A9F1E73297CC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DF55B0671659A48EE2614943 /* Build configuration list for PBXNativeTarget "KeepPassword" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E5FF1907153F0850727C4211 /* Debug */,
+				568CA33C58687D9D5BC29BC4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F00E05A899F8558811F96DC2 /* Build configuration list for PBXNativeTarget "KeepPasswordPersonal" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				06F3A539D91E2474CA7B20D9 /* Debug */,
+				C6E8F7B1E21E6DF1D0F14A11 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		2C1FD1FEB274B952E4F2C716 /* XCLocalSwiftPackageReference "KeepPasswordCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = KeepPasswordCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		0D4D1F7D5A6B211A7BFC43B0 /* KeepPasswordCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 2C1FD1FEB274B952E4F2C716 /* XCLocalSwiftPackageReference "KeepPasswordCore" */;
+			productName = KeepPasswordCore;
+		};
+		C5764DB076F2DF4B1ED20AFD /* KeepPasswordCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 2C1FD1FEB274B952E4F2C716 /* XCLocalSwiftPackageReference "KeepPasswordCore" */;
+			productName = KeepPasswordCore;
+		};
+		FDF787F1E960D330E16A7B99 /* KeepPasswordCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 2C1FD1FEB274B952E4F2C716 /* XCLocalSwiftPackageReference "KeepPasswordCore" */;
+			productName = KeepPasswordCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 985959785319747668373CC6 /* Project object */;
+}
