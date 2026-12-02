@@ -5,6 +5,7 @@ struct VaultTabs: View {
     let vault: VaultState
     let lock: () -> Void
     @State private var query = ""
+    @State private var otpPath: [VaultItem.ID] = []
 
     var body: some View {
         TabView {
@@ -23,8 +24,8 @@ struct VaultTabs: View {
             }
 
             Tab("验证码", systemImage: "timer") {
-                NavigationStack {
-                    OTPListView(vault: vault)
+                NavigationStack(path: $otpPath) {
+                    OTPListView(vault: vault) { otpPath.append($0) }
                         .itemDestinations(in: vault)
                 }
             }

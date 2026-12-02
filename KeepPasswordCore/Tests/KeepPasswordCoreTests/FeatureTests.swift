@@ -24,6 +24,11 @@ final class FeatureTests: XCTestCase {
     }
 
     func testDiskCreationSaveAndRestoreKeepSecretsEncrypted() throws {
+        XCTAssertTrue(VaultDisk.validNumericShortKey("012345"))
+        XCTAssertFalse(VaultDisk.validNumericShortKey("1234"))
+        XCTAssertFalse(VaultDisk.validNumericShortKey("1234567"))
+        XCTAssertFalse(VaultDisk.validNumericShortKey("12345a"))
+        XCTAssertFalse(VaultDisk.validNumericShortKey("１２３４５６"))
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -45,6 +50,18 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(try disk.unlock(shortKey: "new passphrase").payload, old.payload)
         let rollback = try Data(contentsOf: directory.appending(path: "previous.kpbackup"))
         XCTAssertEqual(try VaultArchive(file: rollback).open(key: saved.key), saved.payload)
+        XCTAssertThrowsError(try disk.changeShortKey(current: "bad current key", new: "012345"))
+        try disk.changeShortKey(current: "new passphrase", new: "012345")
+        XCTAssertThrowsError(try disk.unlock(shortKey: "new passphrase"))
+        XCTAssertEqual(try disk.unlock(shortKey: "012345").payload, old.payload)
+        XCTAssertEqual(try disk.unlock(key: old.key).payload, old.payload)
+        let rotated = OpenVault(key: try VaultKey.generate(), payload: old.payload)
+        try disk.replace(rotated, shortKey: "012345")
+        XCTAssertThrowsError(try disk.unlock(key: old.key)) { error in
+            guard case VaultError.wrongKey = error else { return XCTFail("Expected the previous key to be rejected") }
+        }
+        let verified = try disk.unlock(shortKey: "012345")
+        XCTAssertEqual(try disk.unlock(key: verified.key).payload, rotated.payload)
     }
 
     func testLegacyFieldsAndDesktopModelsPreserveOrdering() throws {

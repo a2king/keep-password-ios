@@ -48,20 +48,22 @@ struct SetupShortKeyView: View {
         Form {
             Section {
                 SecureField("短密钥", text: $shortKey)
+                    .keyboardType(.numberPad)
                     .accessibilityIdentifier("setup-short-key")
                 SecureField("确认短密钥", text: $confirmation)
+                    .keyboardType(.numberPad)
                     .accessibilityIdentifier("setup-confirm-short-key")
                 Button(prepared == nil ? "创建密码箱" : "完成恢复") {
                     let key = shortKey
                     Task { await vault.initialize(shortKey: key, restored: prepared?.contents,
                                                   cloud: prepared?.cloud, pairingID: prepared?.pairingID) }
                 }
-                .disabled(!VaultDisk.validNewShortKey(shortKey) || shortKey != confirmation)
+                .disabled(!VaultDisk.validNumericShortKey(shortKey) || shortKey != confirmation)
                 if vault.busy { ProgressView() }
             } header: {
                 Text("设置短密钥")
             } footer: {
-                Text("至少 4 位。短密钥用于解锁这台 iPhone 上的密码箱。")
+                Text("请输入 6 位数字，用于解锁这台 iPhone 上的密码箱。")
             }
         }
         .disabled(vault.busy)

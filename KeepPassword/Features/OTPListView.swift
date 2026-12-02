@@ -3,23 +3,24 @@ import SwiftUI
 
 struct OTPListView: View {
     let vault: VaultState
+    let openItem: (VaultItem.ID) -> Void
     @State private var creating = false
 
     var body: some View {
         List {
             ForEach(vault.items) { item in
-                let accounts = item.accounts.filter { $0.totpSecret != nil }
-                if !accounts.isEmpty {
-                    Section(item.name) {
-                        ForEach(accounts) { account in
-                            if !account.username.isEmpty { Text(account.username) }
-                            if let secret = account.totpSecret, let otp = try? OTP(secret) { OTPRow(otp: otp) }
-                        }
-                        NavigationLink("查看条目", value: item.id)
+                ForEach(item.accounts) { account in
+                    if let secret = account.totpSecret, let otp = try? OTP(secret) {
+                        let subtitle = account.username.isEmpty ? otp.label : account.username
+                        OTPListRow(title: item.name, subtitle: subtitle, otp: otp)
+                            .contextMenu {
+                                Button("查看条目", systemImage: "list.bullet.rectangle") { openItem(item.id) }
+                            }
                     }
                 }
             }
         }
+        .listStyle(.plain)
         .navigationTitle("验证码")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -27,6 +28,61 @@ struct OTPListView: View {
             }
         }
         .sheet(isPresented: $creating) { OTPCreateView(vault: vault) }
+    }
+}
+
+private struct OTPListRow: View {
+    let title: String
+    let subtitle: String
+    let otp: OTP
+    @State private var copied = false
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let value = otp.value(at: context.date)
+            Button {
+                copyOTP(otp)
+                copied.toggle()
+            } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title).font(.headline).foregroundStyle(.primary)
+                        if !subtitle.isEmpty && subtitle != title {
+                            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Text(grouped(value.code))
+                            .font(.system(.title2, design: .monospaced, weight: .semibold))
+                            .foregroundStyle(.tint)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    countdown(remaining: value.remaining)
+                }
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("轻点以复制当前验证码")
+            .sensoryFeedback(.success, trigger: copied)
+        }
+    }
+
+    private func countdown(remaining: Int) -> some View {
+        ZStack {
+            Circle().strokeBorder(.quaternary, lineWidth: 2)
+            Circle()
+                .trim(from: 0, to: CGFloat(remaining) / CGFloat(otp.period))
+                .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .foregroundStyle(.tint)
+                .rotationEffect(.degrees(-90))
+                .padding(1)
+        }
+        .frame(width: 19, height: 19)
+        .accessibilityLabel("剩余 \(remaining) 秒")
+    }
+
+    private func grouped(_ code: String) -> String {
+        let split = code.index(code.startIndex, offsetBy: code.count / 2)
+        return "\(code[..<split]) \(code[split...])"
     }
 }
 

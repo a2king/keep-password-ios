@@ -27,6 +27,7 @@ struct VaultSettingsView: View {
                     set: { enabled in Task { await vault.setDeviceUnlockEnabled(enabled) } }
                 ))
                 .disabled(vault.busy || vault.deviceUnlockEnabled == nil)
+                NavigationLink("更改短密钥") { ChangeShortKeyView(vault: vault) }
                 Button("导出恢复密钥") { exportingKey = true }
             }
 

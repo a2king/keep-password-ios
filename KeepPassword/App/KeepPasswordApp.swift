@@ -19,6 +19,7 @@ private struct VaultRootView: View {
     @AppStorage("lockDelay") private var lockDelay = 0
     @State private var vault = VaultState()
     @State private var backgroundAt: Date?
+    @State private var unlockSession = 0
     @State private var export = false
 
     private var shielded: Bool { phase != .active || captured }
@@ -29,6 +30,7 @@ private struct VaultRootView: View {
                 VaultTabs(vault: vault, lock: vault.lock)
             } else if vault.exists {
                 UnlockView(vault: vault)
+                    .id(unlockSession)
             } else {
                 WelcomeView(vault: vault)
             }
@@ -50,10 +52,11 @@ private struct VaultRootView: View {
                 if lockDelay == 0 { vault.lock() }
             }
             if next == .active, let date = backgroundAt {
-                vault.setForeground(true)
                 if Date.now.timeIntervalSince(date) >= Double(lockDelay) { vault.lock() }
                 backgroundAt = nil
+                unlockSession += 1
                 vault.refresh()
+                vault.setForeground(true)
                 vault.didUnlock()
             }
         }
@@ -117,45 +120,181 @@ private struct UnlockView: View {
     @State private var attemptedDeviceUnlock = false
     @State private var showsShortKey = false
     @State private var shortKey = ""
+    @State private var usesLegacyKey = false
     @State private var resetsShortKey = false
+    @ScaledMetric(relativeTo: .title) private var keypadButtonSize: CGFloat = 94
 
     private var canStartDeviceUnlock: Bool {
-        phase == .active && !captured && !vault.busy && !attemptedDeviceUnlock
+        phase == .active && vault.foreground && !captured && !vault.busy && !attemptedDeviceUnlock
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if showsShortKey {
-                    Section("解锁保险库") {
-                        SecureField("短密钥", text: $shortKey)
-                        Button("解锁") {
-                            let password = shortKey
-                            shortKey = ""
-                            Task { await vault.unlock(shortKey: password) }
-                        }
-                        .disabled(shortKey.isEmpty)
-                        if vault.busy { ProgressView() }
-                    }
-                    Section {
-                        Button("使用 .kpkey 重设短密钥") { resetsShortKey = true }
-                    }
-                } else {
-                    Section("解锁保险库") { ProgressView() }
+        Group {
+            if showsShortKey {
+                ViewThatFits(in: .vertical) {
+                    shortKeyContent
+                    ScrollView { shortKeyContent }
                 }
-            }
-            .disabled(vault.busy)
-            .navigationTitle("Keep Password")
-            .sheet(isPresented: $resetsShortKey) { ResetShortKeyView(vault: vault) }
-            .onChange(of: canStartDeviceUnlock, initial: true) { _, canStart in
-                guard canStart else { return }
-                attemptedDeviceUnlock = true
-                Task {
-                    await vault.deviceUnlock()
-                    showsShortKey = vault.opened == nil
+                .safeAreaInset(edge: .bottom) {
+                    Button("使用 .kpkey 重设短密钥") { resetsShortKey = true }
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(.background)
                 }
+            } else {
+                ProgressView("正在解锁保险库")
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .disabled(vault.busy)
+        .sheet(isPresented: $resetsShortKey) { ResetShortKeyView(vault: vault) }
+        .onChange(of: phase) { _, next in
+            if next == .background { shortKey = "" }
+        }
+        .onChange(of: canStartDeviceUnlock, initial: true) { _, canStart in
+            guard canStart else { return }
+            attemptedDeviceUnlock = true
+            Task {
+                await vault.deviceUnlock()
+                showsShortKey = vault.opened == nil
+            }
+        }
+    }
+
+    private var shortKeyContent: some View {
+        VStack(spacing: 12) {
+            Text(usesLegacyKey ? "输入旧版短密钥" : "输入六位短密钥").font(.title2.bold())
+            if let issue = vault.deviceUnlockIssue {
+                Text(issue).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            if usesLegacyKey {
+                SecureField("旧版短密钥", text: $shortKey)
+                    .textFieldStyle(.roundedBorder)
+                    .submitLabel(.go)
+                    .onSubmit(submitShortKey)
+                Button("解锁", action: submitShortKey)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSubmit)
+            } else {
+                HStack(spacing: 10) {
+                    ForEach(0..<VaultDisk.numericShortKeyLength, id: \.self) { index in
+                        Circle()
+                            .strokeBorder(lineWidth: 1)
+                            .background { Circle().fill(index < shortKey.count ? Color.primary : .clear) }
+                            .frame(width: 10, height: 10)
+                    }
+                }
+                .padding(.vertical, 8)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("已输入 \(shortKey.count) 位")
+                numericKeypad
+            }
+            Button(usesLegacyKey ? "使用六位数字键盘" : "使用旧版短密钥") {
+                shortKey = ""
+                usesLegacyKey.toggle()
+            }
+            .font(.footnote)
+        }
+        .padding()
+        .frame(maxWidth: 390)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var numericKeypad: some View {
+        Grid(horizontalSpacing: 12, verticalSpacing: 9) {
+            ForEach(0..<3) { row in
+                GridRow {
+                    ForEach(1...3, id: \.self) { column in
+                        digitButton(row * 3 + column)
+                    }
+                }
+            }
+            GridRow {
+                Color.clear.frame(width: keySize, height: keySize)
+                    .accessibilityHidden(true)
+                digitButton(0)
+                Button {
+                    if !shortKey.isEmpty { shortKey.removeLast() }
+                } label: {
+                    Image(systemName: "delete.left")
+                        .font(.title2)
+                        .frame(width: keySize, height: keySize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除一位")
+                .disabled(shortKey.isEmpty)
+            }
+        }
+    }
+
+    private var keySize: CGFloat { min(keypadButtonSize, 96) }
+
+    private let dialLetters = ["+", "", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"]
+
+    private func digitButton(_ digit: Int) -> some View {
+        Button {
+            guard shortKey.count < VaultDisk.numericShortKeyLength else { return }
+            shortKey.append(String(digit))
+            if shortKey.count == VaultDisk.numericShortKeyLength { submitShortKey() }
+        } label: {
+            VStack(spacing: 0) {
+                Text(String(digit))
+                    .font(.system(size: 34, weight: .medium))
+                    .monospacedDigit()
+                Text(dialLetters[digit].isEmpty ? " " : dialLetters[digit])
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(2)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: keySize, height: keySize)
+            .background(.fill.secondary, in: Circle())
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(digit))
+    }
+
+    private var canSubmit: Bool {
+        usesLegacyKey ? VaultDisk.validNewShortKey(shortKey) : VaultDisk.validNumericShortKey(shortKey)
+    }
+
+    private func submitShortKey() {
+        guard canSubmit, !vault.busy else { return }
+        let password = shortKey
+        shortKey = ""
+        Task { await vault.unlock(shortKey: password) }
+    }
+}
+
+struct ChangeShortKeyView: View {
+    let vault: VaultState
+    @Environment(\.dismiss) private var dismiss
+    @State private var current = ""
+    @State private var new = ""
+    @State private var confirmation = ""
+
+    var body: some View {
+        Form {
+            SecureField("当前短密钥", text: $current)
+            SecureField("新的六位数字短密钥", text: $new)
+                .keyboardType(.numberPad)
+            SecureField("再次输入六位数字短密钥", text: $confirmation)
+                .keyboardType(.numberPad)
+            Button("保存短密钥") {
+                let currentKey = current
+                let newKey = new
+                current = ""
+                new = ""
+                confirmation = ""
+                Task {
+                    if await vault.changeShortKey(current: currentKey, new: newKey) { dismiss() }
+                }
+            }
+            .disabled(current.isEmpty || !VaultDisk.validNumericShortKey(new) || new != confirmation)
+        }
+        .disabled(vault.busy)
+        .navigationTitle("更改短密钥")
     }
 }
 
@@ -171,8 +310,10 @@ private struct ResetShortKeyView: View {
         NavigationStack {
             Form {
                 Button(importedKey == nil ? "选择 .kpkey 文件" : "已选择 .kpkey 文件") { importing = true }
-                SecureField("新短密钥", text: $password)
-                SecureField("再次输入新短密钥", text: $confirmation)
+                SecureField("新的六位数字短密钥", text: $password)
+                    .keyboardType(.numberPad)
+                SecureField("再次输入六位数字短密钥", text: $confirmation)
+                    .keyboardType(.numberPad)
                 Button("验证并重设") {
                     guard let importedKey else { return }
                     let newKey = password
@@ -180,7 +321,7 @@ private struct ResetShortKeyView: View {
                     confirmation = ""
                     Task { await vault.resetShortKey(file: importedKey, newShortKey: newKey) }
                 }
-                .disabled(!VaultDisk.validNewShortKey(password) || password != confirmation || importedKey == nil || vault.busy)
+                .disabled(!VaultDisk.validNumericShortKey(password) || password != confirmation || importedKey == nil || vault.busy)
                 if vault.busy { ProgressView() }
             }
             .navigationTitle("重设短密钥")

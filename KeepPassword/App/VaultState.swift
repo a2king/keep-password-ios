@@ -16,6 +16,8 @@ final class VaultState {
     private(set) var exists = false
     private(set) var busy = false
     private(set) var deviceUnlockEnabled: Bool?
+    private(set) var deviceUnlockIssue: String?
+    private(set) var foreground = true
     var space: String?
     var message: String?
     var pendingKeyExport: Data?
@@ -26,7 +28,8 @@ final class VaultState {
     private(set) var objectStatus = ""
     private var objectTask: Task<Void, Never>?
     private var pendingBackup: OpenVault?
-    private var foreground = true
+    private var authenticatingDevice = false
+    private var deviceKeyNeedsRepair = false
     private(set) var importedIDs: Set<UUID> = Set(
         (UserDefaults.standard.stringArray(forKey: "latestCSVImport") ?? []).compactMap(UUID.init(uuidString:))
     )
@@ -81,6 +84,7 @@ final class VaultState {
     func setForeground(_ value: Bool) {
         foreground = value
         if !value {
+            if authenticatingDevice { lockGeneration += 1 }
             pendingBackup = nil
             objectTask?.cancel()
         }
@@ -92,6 +96,7 @@ final class VaultState {
         pendingKeyExport = nil
         recovery = nil
         message = nil
+        deviceUnlockIssue = nil
         pendingBackup = nil
         automaticSyncTask?.cancel()
         automaticSyncTask = nil
@@ -104,6 +109,7 @@ final class VaultState {
             guard generation == lockGeneration else { return }
             opened = result
             AutofillIndex.refresh(with: result.payload)
+            if deviceKeyNeedsRepair { await repairDeviceKey(result.key) }
         }
         didUnlock()
     }
@@ -159,6 +165,7 @@ final class VaultState {
             guard generation == lockGeneration else { return }
             opened = restored
             AutofillIndex.refresh(with: restored.payload)
+            if deviceKeyNeedsRepair { await repairDeviceKey(restored.key) }
         }
         didUnlock()
     }
@@ -167,15 +174,63 @@ final class VaultState {
         guard let disk, foreground, opened == nil else { return }
         await perform { generation in
             let shared = AppVariant.supportsSystemAutofill
-            guard let result = await Task.detached(priority: .userInitiated, operation: { () -> OpenVault? in
-                guard (try? VaultKeychain.isDeviceUnlockEnabled(shared: shared)) == true else { return nil }
-                guard let key = try? await VaultKeychain.biometricDeviceKey(shared: shared) else { return nil }
-                return try? disk.unlock(key: key)
-            }).value, lockGeneration == generation, foreground else { return }
-            opened = result
-            AutofillIndex.refresh(with: result.payload)
+            deviceUnlockIssue = nil
+            authenticatingDevice = true
+            defer { authenticatingDevice = false }
+            do {
+                let key = try await Task.detached(priority: .userInitiated) {
+                    try VaultKeychain.biometricDeviceKey(shared: shared)
+                }.value
+                guard lockGeneration == generation else { return }
+                do {
+                    let result = try await Task.detached(priority: .userInitiated) { try disk.unlock(key: key) }.value
+                    guard lockGeneration == generation else { return }
+                    opened = result
+                    deviceKeyNeedsRepair = false
+                    AutofillIndex.refresh(with: result.payload)
+                } catch VaultError.wrongKey {
+                    guard lockGeneration == generation else { return }
+                    deviceKeyNeedsRepair = true
+                    deviceUnlockIssue = "Face ID 已通过。请用短密钥验证一次，系统会自动更新保险库的 Face ID 密钥。"
+                } catch {
+                    guard lockGeneration == generation else { return }
+                    deviceUnlockIssue = "Face ID 已通过，但暂时无法读取保险库：\(error.localizedDescription)"
+                }
+            } catch DeviceUnlockError.notEnabled, DeviceUnlockError.cancelled, DeviceUnlockError.authenticationFailed {
+                // The short key is available when device authentication is skipped or does not succeed.
+            } catch {
+                guard lockGeneration == generation else { return }
+                deviceUnlockIssue = error.localizedDescription
+            }
         }
         didUnlock()
+    }
+
+    func changeShortKey(current: String, new: String) async -> Bool {
+        guard let disk, opened != nil, VaultDisk.validNumericShortKey(new) else { return false }
+        var changed = false
+        await perform { _ in
+            try await Task.detached(priority: .userInitiated) { try disk.changeShortKey(current: current, new: new) }.value
+            changed = true
+        }
+        return changed
+    }
+
+    private func repairDeviceKey(_ key: VaultKey) async {
+        deviceKeyNeedsRepair = true
+        let shared = AppVariant.supportsSystemAutofill
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try VaultKeychain.delete(account: VaultKeychain.biometricAccount, shared: shared)
+                try VaultKeychain.enableDeviceKey(key, shared: shared)
+            }.value
+            deviceKeyNeedsRepair = false
+            deviceUnlockEnabled = true
+            deviceUnlockIssue = nil
+        } catch {
+            deviceUnlockEnabled = try? VaultKeychain.isDeviceUnlockEnabled(shared: shared)
+            if opened != nil { message = "Face ID 密钥更新失败：\(error.localizedDescription)" }
+        }
     }
 
     func refreshDeviceUnlockStatus() {
@@ -197,6 +252,7 @@ final class VaultState {
                     try VaultKeychain.delete(account: VaultKeychain.biometricAccount, shared: AppVariant.supportsSystemAutofill)
                 }
             }.value
+            deviceKeyNeedsRepair = false
             if lockGeneration == generation { deviceUnlockEnabled = enabled }
         }
     }
@@ -351,8 +407,9 @@ final class VaultState {
             let merged = VaultMerge.combine(local: local.payload, remote: recovery.cloud, choices: choices,
                                             recordResolution: true)
             let vault = OpenVault(key: recovery.key, payload: merged)
-            try VaultKeychain.delete(account: VaultKeychain.biometricAccount, shared: AppVariant.supportsSystemAutofill)
+            let refreshDeviceKey = vault.key.id != local.key.id && shouldKeepDeviceUnlock()
             try await Task.detached { try disk.replace(vault, shortKey: shortKey) }.value
+            if refreshDeviceKey { await repairDeviceKey(vault.key) }
             guard generation == lockGeneration else { return }
             opened = vault
             self.recovery = nil
@@ -370,10 +427,9 @@ final class VaultState {
             let payload = try VaultArchive(file: file).open(key: key)
             guard generation == lockGeneration else { return }
             let restored = OpenVault(key: key, payload: payload)
-            if key.id != verified.key.id {
-                try VaultKeychain.delete(account: VaultKeychain.biometricAccount, shared: AppVariant.supportsSystemAutofill)
-            }
+            let refreshDeviceKey = key.id != verified.key.id && shouldKeepDeviceUnlock()
             try await Task.detached { try disk.replace(restored, shortKey: shortKey) }.value
+            if refreshDeviceKey { await repairDeviceKey(key) }
             guard generation == lockGeneration else { return }
             opened = restored
             if binding != nil {
@@ -382,6 +438,11 @@ final class VaultState {
             }
             AutofillIndex.refresh(with: restored.payload)
         }
+    }
+
+    private func shouldKeepDeviceUnlock() -> Bool {
+        if deviceKeyNeedsRepair { return true }
+        return (try? VaultKeychain.isDeviceUnlockEnabled(shared: AppVariant.supportsSystemAutofill)) ?? false
     }
 
     func saveObjectConfig(_ configuration: ObjectBackupConfiguration) throws {

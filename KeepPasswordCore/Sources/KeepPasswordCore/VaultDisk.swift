@@ -16,10 +16,16 @@ public struct OpenVault: Sendable {
 public struct VaultDisk: Sendable {
     private let file: URL
     public static let minimumShortKeyLength = 4
+    public static let numericShortKeyLength = 6
 
     public static func validNewShortKey(_ value: String) -> Bool {
         value.count >= minimumShortKeyLength && value.utf8.count <= 4096 &&
             !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public static func validNumericShortKey(_ value: String) -> Bool {
+        value.utf8.count == numericShortKeyLength &&
+            value.utf8.allSatisfy { (48...57).contains($0) }
     }
 
     private static let shortAAD = "keep-password/short-unlock/v1"
@@ -80,6 +86,11 @@ public struct VaultDisk: Sendable {
             options: Self.protectedWrite
         )
         try write(document)
+    }
+
+    public func changeShortKey(current: String, new: String) throws {
+        let session = try unlock(shortKey: current)
+        try replace(session, shortKey: new)
     }
 
     private func open(_ document: LocalVaultDocument, key: VaultKey) throws -> OpenVault {
@@ -311,14 +322,15 @@ public enum VaultKeychain {
         return try VaultKey(bytes: bytes)
     }
 
-    public static func biometricDeviceKey(shared: Bool) async throws -> VaultKey {
+    public static func biometricDeviceKey(shared: Bool) throws -> VaultKey {
         let context = LAContext()
-        context.localizedFallbackTitle = "使用短密钥"
-        guard try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
-                                               localizedReason: "解锁 Keep Password 保险库") else {
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else {
             throw DeviceUnlockError.authenticationFailed
         }
-        context.interactionNotAllowed = true
+        context.localizedReason = "解锁 Keep Password 保险库"
+        context.localizedFallbackTitle = ""
+        context.localizedCancelTitle = "使用短密钥"
+        // Let the protected Keychain read perform authentication and return the key in one operation.
         guard let bytes = try read(account: biometricAccount, shared: shared, context: context) else {
             throw DeviceUnlockError.notEnabled
         }

@@ -174,6 +174,11 @@ struct FieldRow: View {
     ])
 }
 
+@MainActor func copyOTP(_ otp: OTP) {
+    let current = otp.value()
+    copySecret(current.code, duration: Double(min(30, current.remaining)))
+}
+
 struct OTPRow: View {
     let otp: OTP
 
@@ -187,8 +192,7 @@ struct OTPRow: View {
                 }
                 Spacer()
                 Button("复制验证码", systemImage: "document.on.document") {
-                    let current = otp.value()
-                    copySecret(current.code, duration: Double(min(30, current.remaining)))
+                    copyOTP(otp)
                 }
                 .buttonStyle(.borderless)
                 .labelStyle(.iconOnly)
