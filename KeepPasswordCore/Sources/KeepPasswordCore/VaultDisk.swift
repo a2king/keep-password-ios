@@ -254,18 +254,25 @@ public enum VaultKeychain {
     }
 
     public static func read(account: String, shared: Bool = false, prompt: String? = nil) throws -> Data? {
+        let context = prompt.map { reason in
+            let context = LAContext()
+            context.localizedReason = reason
+            return context
+        }
+        return try read(account: account, shared: shared, context: context)
+    }
+
+    private static func read(account: String, shared: Bool, context: LAContext?) throws -> Data? {
         var item = try query(account: account, shared: shared)
         item[kSecReturnData as String] = true
         item[kSecMatchLimit as String] = kSecMatchLimitOne
-        if let prompt {
-            let context = LAContext()
-            context.localizedReason = prompt
+        if let context {
             item[kSecUseAuthenticationContext as String] = context
         }
         var result: CFTypeRef?
         let status = SecItemCopyMatching(item as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
-        if status != errSecSuccess { try throwKeychainError(status, forDeviceUnlock: prompt != nil) }
+        if status != errSecSuccess { try throwKeychainError(status, forDeviceUnlock: context != nil) }
         guard let data = result as? Data else { throw VaultError.unavailable }
         return data
     }
@@ -299,6 +306,20 @@ public enum VaultKeychain {
 
     public static func deviceKey(shared: Bool = true) throws -> VaultKey {
         guard let bytes = try read(account: biometricAccount, shared: shared, prompt: "解锁 Keep Password 保险库") else {
+            throw DeviceUnlockError.notEnabled
+        }
+        return try VaultKey(bytes: bytes)
+    }
+
+    public static func biometricDeviceKey(shared: Bool) async throws -> VaultKey {
+        let context = LAContext()
+        context.localizedFallbackTitle = "使用短密钥"
+        guard try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                                               localizedReason: "解锁 Keep Password 保险库") else {
+            throw DeviceUnlockError.authenticationFailed
+        }
+        context.interactionNotAllowed = true
+        guard let bytes = try read(account: biometricAccount, shared: shared, context: context) else {
             throw DeviceUnlockError.notEnabled
         }
         return try VaultKey(bytes: bytes)

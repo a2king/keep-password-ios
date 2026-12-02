@@ -164,14 +164,16 @@ final class VaultState {
     }
 
     func deviceUnlock() async {
-        guard let disk else { message = VaultError.unavailable.localizedDescription; return }
+        guard let disk, foreground, opened == nil else { return }
         await perform { generation in
-            let opened = try await Task.detached(priority: .userInitiated) {
-                try disk.unlock(key: VaultKeychain.deviceKey(shared: AppVariant.supportsSystemAutofill))
-            }.value
-            guard lockGeneration == generation else { return }
-            self.opened = opened
-            AutofillIndex.refresh(with: opened.payload)
+            let shared = AppVariant.supportsSystemAutofill
+            guard let result = await Task.detached(priority: .userInitiated, operation: { () -> OpenVault? in
+                guard (try? VaultKeychain.isDeviceUnlockEnabled(shared: shared)) == true else { return nil }
+                guard let key = try? await VaultKeychain.biometricDeviceKey(shared: shared) else { return nil }
+                return try? disk.unlock(key: key)
+            }).value, lockGeneration == generation, foreground else { return }
+            opened = result
+            AutofillIndex.refresh(with: result.payload)
         }
         didUnlock()
     }

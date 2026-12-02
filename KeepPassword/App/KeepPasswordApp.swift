@@ -112,36 +112,49 @@ private struct WindowPrivacyShield: UIViewRepresentable {
 
 private struct UnlockView: View {
     let vault: VaultState
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isSceneCaptured) private var captured
+    @State private var attemptedDeviceUnlock = false
+    @State private var showsShortKey = false
     @State private var shortKey = ""
     @State private var resetsShortKey = false
+
+    private var canStartDeviceUnlock: Bool {
+        phase == .active && !captured && !vault.busy && !attemptedDeviceUnlock
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    SecureField("短密钥", text: $shortKey)
-                    Button("解锁") {
-                        let password = shortKey
-                        shortKey = ""
-                        Task { await vault.unlock(shortKey: password) }
+                if showsShortKey {
+                    Section("解锁保险库") {
+                        SecureField("短密钥", text: $shortKey)
+                        Button("解锁") {
+                            let password = shortKey
+                            shortKey = ""
+                            Task { await vault.unlock(shortKey: password) }
+                        }
+                        .disabled(shortKey.isEmpty)
+                        if vault.busy { ProgressView() }
                     }
-                    .disabled(shortKey.isEmpty)
-                    Button("使用 Face ID、Touch ID 或设备密码", systemImage: "faceid") {
-                        Task { await vault.deviceUnlock() }
+                    Section {
+                        Button("使用 .kpkey 重设短密钥") { resetsShortKey = true }
                     }
-                    if vault.busy { ProgressView() }
-                } header: {
-                    Text("解锁保险库")
-                } footer: {
-                    Text("首次使用时，先用短密钥解锁，再到「首页 → 设置」打开 Face ID / Touch ID 解锁开关。")
-                }
-                Section {
-                    Button("使用 .kpkey 重设短密钥") { resetsShortKey = true }
+                } else {
+                    Section("解锁保险库") { ProgressView() }
                 }
             }
             .disabled(vault.busy)
             .navigationTitle("Keep Password")
             .sheet(isPresented: $resetsShortKey) { ResetShortKeyView(vault: vault) }
+            .onChange(of: canStartDeviceUnlock, initial: true) { _, canStart in
+                guard canStart else { return }
+                attemptedDeviceUnlock = true
+                Task {
+                    await vault.deviceUnlock()
+                    showsShortKey = vault.opened == nil
+                }
+            }
         }
     }
 }
