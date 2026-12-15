@@ -223,11 +223,11 @@ private struct UnlockView: View {
                     shortKeyContent
                     ScrollView { shortKeyContent }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaInset(edge: .bottom) {
                     Button("使用 .kpkey 重设短密钥") { resetsShortKey = true }
                         .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(.background)
+                        .padding(.vertical, 16)
                 }
             } else {
                 VStack {
