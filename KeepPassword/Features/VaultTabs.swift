@@ -1,36 +1,44 @@
+import AppIntents
 import KeepPasswordCore
 import SwiftUI
 
 struct VaultTabs: View {
+    enum Destination: Hashable { case home, items, codes, search }
     let vault: VaultState
     let lock: () -> Void
     @State private var query = ""
     @State private var otpPath: [VaultItem.ID] = []
+    @State private var destination = Destination.home
+    @State private var favoritesOnly = false
+    @AppStorage("requestedShortcut") private var requestedShortcut = ""
 
     var body: some View {
-        TabView {
-            Tab("首页", systemImage: "house") {
+        TabView(selection: $destination) {
+            Tab("首页", systemImage: "house", value: Destination.home) {
                 NavigationStack {
-                    HomeView(vault: vault, lock: lock)
+                    HomeView(vault: vault, lock: lock, showItems: { favorites in
+                        favoritesOnly = favorites
+                        destination = .items
+                    }, showCodes: { destination = .codes })
                         .itemDestinations(in: vault)
                 }
             }
 
-            Tab("条目", systemImage: "list.bullet") {
+            Tab("条目", systemImage: "list.bullet", value: Destination.items) {
                 NavigationStack {
-                    ItemsView(vault: vault)
+                    ItemsView(vault: vault, favoritesOnly: $favoritesOnly)
                         .itemDestinations(in: vault)
                 }
             }
 
-            Tab("验证码", systemImage: "timer") {
+            Tab("验证码", systemImage: "timer", value: Destination.codes) {
                 NavigationStack(path: $otpPath) {
                     OTPListView(vault: vault) { otpPath.append($0) }
                         .itemDestinations(in: vault)
                 }
             }
 
-            Tab(role: .search) {
+            Tab(value: Destination.search, role: .search) {
                 NavigationStack {
                     SearchView(vault: vault, query: query)
                         .itemDestinations(in: vault)
@@ -38,6 +46,44 @@ struct VaultTabs: View {
             }
         }
         .searchable(text: $query, prompt: "名称、账号或标签")
+        .onChange(of: requestedShortcut, initial: true) { _, next in
+            guard !next.isEmpty else { return }
+            switch next {
+            case "codes": destination = .codes
+            case "search": destination = .search
+            default: break
+            }
+            requestedShortcut = ""
+        }
+    }
+}
+
+struct OpenCodesIntent: AppIntent {
+    static let title: LocalizedStringResource = "打开验证码"
+    static let openAppWhenRun = true
+
+    @MainActor func perform() async throws -> some IntentResult {
+        UserDefaults.standard.set("codes", forKey: "requestedShortcut")
+        return .result()
+    }
+}
+
+struct SearchVaultIntent: AppIntent {
+    static let title: LocalizedStringResource = "搜索保险库"
+    static let openAppWhenRun = true
+
+    @MainActor func perform() async throws -> some IntentResult {
+        UserDefaults.standard.set("search", forKey: "requestedShortcut")
+        return .result()
+    }
+}
+
+struct VaultShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: OpenCodesIntent(), phrases: ["打开 \(.applicationName) 的验证码"],
+                    shortTitle: "验证码", systemImageName: "timer")
+        AppShortcut(intent: SearchVaultIntent(), phrases: ["搜索 \(.applicationName)"],
+                    shortTitle: "搜索保险库", systemImageName: "magnifyingglass")
     }
 }
 

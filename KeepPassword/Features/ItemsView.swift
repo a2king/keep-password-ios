@@ -4,9 +4,43 @@ import SwiftUI
 struct ItemsView: View {
     let vault: VaultState
     @State private var kind: VaultKind?
-    @State private var favoritesOnly = false
+    @Binding var favoritesOnly: Bool
     @State private var tag: String?
     @State private var draft: VaultItem?
+    @State private var selection: Set<VaultItem.ID> = []
+    @State private var confirmsDelete = false
+    @AppStorage("itemSort") private var sort = ItemSort.name
+
+    private enum ItemSort: String, CaseIterable, Identifiable {
+        case name = "名称 A–Z", recent = "最近查看", modified = "最近修改"
+        var id: Self { self }
+    }
+
+    private var alphabeticalSections: [(letter: String, items: [VaultItem])] {
+        let sorted = filteredItems.map { ($0, $0.alphabeticalName) }.sorted { lhs, rhs in
+            let order = lhs.1.localizedStandardCompare(rhs.1)
+            return order == .orderedSame ? lhs.0.id.uuidString < rhs.0.id.uuidString : order == .orderedAscending
+        }
+        let groups = Dictionary(grouping: sorted) { entry in
+            let initial = String(entry.1.prefix(1)).uppercased()
+            return initial.utf8.count == 1 && ("A"..."Z").contains(initial) ? initial : "#"
+        }
+        return (Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + ["#"]).compactMap { letter in
+            let key = String(letter)
+            return groups[key].map { (key, $0.map(\.0)) }
+        }
+    }
+
+    private var timeSortedItems: [VaultItem] {
+        if sort == .recent {
+            let recent = vault.recentItems
+            let ids = Set(filteredItems.map(\.id))
+            let recentIDs = Set(recent.map(\.id))
+            return recent.filter { ids.contains($0.id) }
+                + filteredItems.filter { !recentIDs.contains($0.id) }
+        }
+        return filteredItems.sorted { ($0.updatedAt ?? "") > ($1.updatedAt ?? "") }
+    }
 
     private var tags: [String] {
         Set(vault.currentItems.flatMap(\.tags)).sorted()
@@ -21,10 +55,19 @@ struct ItemsView: View {
     }
 
     var body: some View {
-        List(filteredItems) { item in
-            NavigationLink(value: item.id) { ItemRow(item: item) }
+        List(selection: $selection) {
+            if sort == .name {
+                ForEach(alphabeticalSections, id: \.letter) { section in
+                    Section(section.letter) {
+                        ForEach(section.items, content: row)
+                    }
+                    .sectionIndexLabel(section.letter)
+                }
+            } else {
+                ForEach(timeSortedItems, content: row)
+            }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .overlay {
             if filteredItems.isEmpty {
                 ContentUnavailableView {
@@ -40,8 +83,28 @@ struct ItemsView: View {
         }
         .navigationTitle("条目")
         .sheet(item: $draft) { ItemEditorView(original: $0, isNew: true, vault: vault) }
+        .confirmationDialog("删除选中的 \(selection.count) 个条目？", isPresented: $confirmsDelete, titleVisibility: .visible) {
+            Button("删除选中条目", role: .destructive) { applySelection(vault.remove) }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { SpacePicker(vault: vault) }
+            ToolbarItem(placement: .topBarTrailing) {
+                EditButton()
+            }
+            ToolbarItem(placement: .bottomBar) {
+                if !selection.isEmpty {
+                    Menu {
+                        Menu("移动到空间") {
+                            Button("未分类") { applySelection { try vault.moveItems($0, to: "") } }
+                            ForEach(vault.spaces.filter { !$0.isEmpty }, id: \.self) { space in
+                                Button(space) { applySelection { try vault.moveItems($0, to: space) } }
+                            }
+                        }
+                        Button("删除选中条目", role: .destructive) { confirmsDelete = true }
+                    } label: { Label("管理选中条目", systemImage: "ellipsis.circle") }
+                    .disabled(vault.busy)
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     ForEach(VaultKind.allCases) { type in
@@ -70,11 +133,38 @@ struct ItemsView: View {
                         }
                     }
                     Toggle("仅收藏", isOn: $favoritesOnly)
+                    Picker("排序", selection: $sort) {
+                        ForEach(ItemSort.allCases) { Text($0.rawValue).tag($0) }
+                    }
                 } label: {
                     Label("筛选", systemImage: "line.3.horizontal.decrease")
                 }
             }
         }
-        .onChange(of: vault.space) { tag = nil }
+        .onChange(of: vault.space) { tag = nil; selection = [] }
+        .onChange(of: filteredItems.map(\.id)) { _, ids in selection.formIntersection(ids) }
+    }
+
+    private func applySelection(_ action: (Set<VaultItem.ID>) throws -> Void) {
+        do { try action(selection); selection = [] }
+        catch { vault.message = error.localizedDescription }
+    }
+
+    private func row(_ item: VaultItem) -> some View {
+        NavigationLink(value: item.id) { ItemRow(item: item) }
+            .tag(item.id)
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                Button(item.favorite ? "取消收藏" : "收藏", systemImage: item.favorite ? "star.slash" : "star") {
+                    vault.toggleFavorite(item.id)
+                }
+                .tint(.orange)
+                .disabled(vault.busy)
+            }
+            .swipeActions(allowsFullSwipe: false) {
+                if let username = item.accounts.first?.username, !username.isEmpty {
+                    Button("复制账号", systemImage: "person.crop.rectangle") { copySecret(username) }
+                        .tint(.indigo)
+                }
+            }
     }
 }

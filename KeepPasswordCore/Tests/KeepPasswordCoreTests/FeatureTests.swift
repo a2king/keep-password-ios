@@ -4,6 +4,68 @@ import XCTest
 @testable import KeepPasswordCore
 
 final class FeatureTests: XCTestCase {
+    func testDesktopObjectFixtureValidatesKeyNameAndIntegrity() throws {
+        let fixture = try XCTUnwrap(Bundle.module.url(forResource: "desktop-object-backup", withExtension: "kpb",
+                                                      subdirectory: "Fixtures"))
+        let bytes = try Data(contentsOf: fixture)
+        let name = "20261215T000000000Z-123456789012345678901234567890ab-key.kpb"
+        let password = "synthetic desktop object password"
+        let session = try ObjectBackupArchive.restore(bytes, password: password, key: nil, objectName: name)
+        XCTAssertEqual(session.payload.entries.map(\.name), ["Desktop object fixture"])
+        XCTAssertEqual(session.payload.spaces, ["Fixture"])
+        XCTAssertThrowsError(try ObjectBackupArchive.restore(bytes, password: password, key: nil, objectName: "renamed.kpb"))
+        var altered = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        altered["Integrity"] = Data(repeating: 0, count: 32).base64EncodedString()
+        let tampered = try JSONSerialization.data(withJSONObject: altered)
+        XCTAssertThrowsError(try ObjectBackupArchive.restore(tampered, password: "", key: session.key, objectName: name))
+        let output = try ObjectBackupArchive.exportDesktop(session, password: "", name: name)
+        XCTAssertEqual(try ObjectBackupArchive.restore(output, password: "", key: session.key, objectName: name).payload,
+                       session.payload)
+    }
+
+    func testRecentlyDeletedIsEncryptedAndExpiresIndependentlyOfTombstone() throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = VaultDisk(directory: directory)
+        var item = VaultItem()
+        item.name = "synthetic deleted entry"
+        var session = try disk.create(shortKey: "123456", payload: VaultPayload(entries: [item]))
+        let deletion = Date(timeIntervalSince1970: 1_800_000_000)
+        let timestamp = deletion.ISO8601Format(.iso8601(timeZone: .gmt, includingFractionalSeconds: true))
+        item.deletedAt = timestamp
+        session.payload.entries[0].remove(at: timestamp)
+        try disk.save(session, recentlyDeleted: [item])
+        XCTAssertEqual(try disk.recentlyDeleted(key: session.key, now: deletion), [item])
+        let local = try Data(contentsOf: directory.appending(path: "vault.kp"))
+        XCTAssertFalse(String(decoding: local, as: UTF8.self).contains(item.name))
+        XCTAssertTrue(try disk.recentlyDeleted(key: session.key, now: deletion.addingTimeInterval(31 * 86400)).isEmpty)
+        XCTAssertTrue(try disk.recentlyDeleted(key: session.key, now: deletion).isEmpty)
+        XCTAssertEqual(try disk.unlock(key: session.key).payload.entries.first?.deletedAt, timestamp)
+    }
+
+    func testPinyinSearchAndCodeCandidateScope() throws {
+        var item = VaultItem()
+        item.name = "微信"
+        item.url = "https://wechat.com"
+        var account = VaultAccount()
+        account.username = "synthetic"
+        account.totpSecret = "JBSWY3DPEHPK3PXP"
+        item.accounts = [account]
+        XCTAssertTrue(item.matchesSearch("wx"))
+        XCTAssertTrue(item.matchesSearch("weixin"))
+        XCTAssertTrue(item.matchesSearch("微信"))
+        XCTAssertTrue(item.matchesSearch("wechat"))
+        let vault = VaultPayload(entries: [item])
+        XCTAssertTrue(FillCandidate.candidates(in: vault).isEmpty)
+        let code = try XCTUnwrap(FillCandidate.codeCandidates(in: vault).first)
+        XCTAssertTrue(code.matches(service: "https://wechat.com/login"))
+        XCTAssertFalse(code.matches(service: "https://another.wechat.com"))
+        XCTAssertFalse(code.matches(service: "https://wechat.com.example.org"))
+        XCTAssertTrue(code.password.isEmpty)
+        XCTAssertNotNil(code.oneTimeCode)
+    }
+
     func testArgon2ReferenceVectorWithTwoLanes() throws {
         let kdf = VaultKDF(salt: Data("somesalt".utf8), memoryKb: 256, iterations: 2, parallelism: 2)
         let result = try kdf.derive("password")

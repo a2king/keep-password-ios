@@ -68,7 +68,7 @@ private struct GeneratorView: View {
     }
 }
 
-private struct AuditView: View {
+struct AuditView: View {
     let vault: VaultState
     @State private var leaks: [UUID: Int] = [:]
     @State private var started = false

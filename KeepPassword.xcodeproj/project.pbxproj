@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		6DA6A0A602A94B7AAA000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 6DA6A0A602A94B7AAA000003 /* PrivacyInfo.xcprivacy */; };
+		6DA6A0A602A94B7AAA000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 6DA6A0A602A94B7AAA000003 /* PrivacyInfo.xcprivacy */; };
 		0713D655E2A45C2B2972E251 /* ToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6F49D80E3719D5FCE94D278 /* ToolsView.swift */; };
 		0AB42878C069B06E7401D76B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2B4C40C74708E5C2B2A0922C /* Assets.xcassets */; };
 		0CEA3C42D197F362D93DF8CC /* QRView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B6363DBAA0B88F8AF211378 /* QRView.swift */; };
@@ -79,6 +81,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		6DA6A0A602A94B7AAA000003 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = KeepPassword/PrivacyInfo.xcprivacy; sourceTree = SOURCE_ROOT; };
 		0F1E373DDFA975158A4B73EF /* KeepPasswordAutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeepPasswordAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		147FEC286D046C58512C5165 /* CredentialProviderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProviderViewController.swift; sourceTree = "<group>"; };
 		2B4C40C74708E5C2B2A0922C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -351,6 +354,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0AB42878C069B06E7401D76B /* Assets.xcassets in Resources */,
+				6DA6A0A602A94B7AAA000001 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -359,6 +363,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B2F3F13D41B3125C5D0CE096 /* Assets.xcassets in Resources */,
+				6DA6A0A602A94B7AAA000002 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -466,7 +471,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.1;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = work.keeppassword.ios.personal;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) PERSONAL_TEAM_BUILD";
@@ -491,7 +496,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.1;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.keeppassword.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -513,7 +518,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.0.1;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.keeppassword.app.autofill;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -537,7 +542,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.1;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = work.keeppassword.ios.personal;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) PERSONAL_TEAM_BUILD";
@@ -579,7 +584,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.1;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.keeppassword.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -601,7 +606,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.0.1;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.keeppassword.app.autofill;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

@@ -13,6 +13,24 @@ public struct OpenVault: Sendable {
     }
 }
 
+public struct RestorePreview: Sendable {
+    public let added: Int
+    public let changed: Int
+    public let removed: Int
+    private let current: VaultPayload
+
+    public init(current: VaultPayload, restored: VaultPayload) {
+        self.current = current
+        let before = Dictionary(uniqueKeysWithValues: current.entries.filter { $0.deletedAt == nil }.map { ($0.id, $0) })
+        let after = Dictionary(uniqueKeysWithValues: restored.entries.filter { $0.deletedAt == nil }.map { ($0.id, $0) })
+        added = after.keys.filter { before[$0] == nil }.count
+        changed = after.keys.filter { before[$0] != nil && before[$0] != after[$0] }.count
+        removed = before.keys.filter { after[$0] == nil }.count
+    }
+
+    public func matchesCurrent(_ payload: VaultPayload) -> Bool { current == payload }
+}
+
 public struct VaultDisk: Sendable {
     private let file: URL
     public static let minimumShortKeyLength = 4
@@ -70,17 +88,43 @@ public struct VaultDisk: Sendable {
 
     public func unlock(key: VaultKey) throws -> OpenVault { try open(read(), key: key) }
 
-    public func save(_ session: OpenVault) throws {
+    public func save(_ session: OpenVault, recentlyDeleted: [VaultItem]? = nil) throws {
         var document = try read()
         guard document.keyId == session.key.id else { throw VaultError.wrongKey }
         document.backup = try VaultArchive.seal(session.payload, key: session.key)
+        if let recentlyDeleted {
+            document.recentlyDeleted = recentlyDeleted.isEmpty ? nil :
+                try VaultArchive.seal(VaultPayload(entries: recentlyDeleted), key: session.key)
+        }
         try write(document)
+    }
+
+    public func recentlyDeleted(key: VaultKey, now: Date = .now) throws -> [VaultItem] {
+        var document = try read()
+        guard document.keyId == key.id else { throw VaultError.wrongKey }
+        guard let archive = document.recentlyDeleted else { return [] }
+        let items = try archive.open(key: key).entries
+        let cutoff = now.addingTimeInterval(-30 * 24 * 60 * 60).ISO8601Format(
+            .iso8601(timeZone: .gmt, includingFractionalSeconds: true)
+        )
+        let retained = items.filter { ($0.deletedAt ?? "") > cutoff }
+        if retained.count != items.count {
+            document.recentlyDeleted = retained.isEmpty ? nil :
+                try VaultArchive.seal(VaultPayload(entries: retained), key: key)
+            try write(document)
+        }
+        return retained
+    }
+
+    public func previousBackup() throws -> Data {
+        try Self.readBounded(file.deletingLastPathComponent().appending(path: "previous.kpbackup"))
     }
 
     public func replace(_ session: OpenVault, shortKey: String) throws {
         guard exists else { throw VaultError.noVault }
-        let document = try makeDocument(session, shortKey: shortKey)
+        var document = try makeDocument(session, shortKey: shortKey)
         let previous = try read()
+        if previous.keyId == session.key.id { document.recentlyDeleted = previous.recentlyDeleted }
         try JSONEncoder().encode(previous.backup).write(
             to: file.deletingLastPathComponent().appending(path: "previous.kpbackup"),
             options: Self.protectedWrite
@@ -154,6 +198,7 @@ private struct LocalVaultDocument: Codable {
     let kdf: VaultKDF
     let wrap: VaultCipher
     var backup: VaultArchive
+    var recentlyDeleted: VaultArchive?
 }
 
 public struct VaultArchive: Codable, Sendable {
@@ -257,7 +302,9 @@ public enum VaultKeychain {
         let status = SecItemAdd(item as CFDictionary, nil)
         if status == errSecDuplicateItem {
             let selector = try query(account: account, shared: shared)
-            let updateStatus = SecItemUpdate(selector as CFDictionary, attributes as CFDictionary)
+            // A device credential already has its access control. Replace its data atomically.
+            let update = protected ? [kSecValueData as String: data] : attributes
+            let updateStatus = SecItemUpdate(selector as CFDictionary, update as CFDictionary)
             if updateStatus != errSecSuccess { try throwKeychainError(updateStatus, forDeviceUnlock: protected) }
         } else if status != errSecSuccess {
             try throwKeychainError(status, forDeviceUnlock: protected)

@@ -1,5 +1,6 @@
 import Foundation
 import KeepPasswordCore
+import Network
 import Observation
 
 enum AppVariant {
@@ -23,9 +24,16 @@ final class VaultState {
     var pendingKeyExport: Data?
     private(set) var binding: SyncBinding?
     private(set) var syncStatusText = ""
+    private(set) var syncPending = UserDefaults.standard.bool(forKey: "vaultSyncPending")
+    private(set) var lastSync = UserDefaults.standard.object(forKey: "vaultLastSync") as? Date
+    private(set) var canRetryDeviceUnlock = false
+    private(set) var shortKeyRetryAfter = UserDefaults.standard.object(forKey: "shortKeyRetryAfter") as? Date
+    private var failedShortKeys = UserDefaults.standard.integer(forKey: "failedShortKeys")
     private(set) var recovery: Recovery?
     private(set) var completedRecovery = 0
     private(set) var objectStatus = ""
+    private(set) var objectProfiles = UserDefaults.standard.stringArray(forKey: "objectBackupProfiles") ?? []
+    private(set) var activeObjectProfile = UserDefaults.standard.string(forKey: "activeObjectBackupProfile") ?? ""
     private var objectTask: Task<Void, Never>?
     private var pendingBackup: OpenVault?
     private var authenticatingDevice = false
@@ -40,6 +48,7 @@ final class VaultState {
     private var restoreRequiresManualSync = UserDefaults.standard.bool(forKey: "restoreRequiresManualSync")
     private var lockGeneration = 0
     private let disk = try? (AppVariant.supportsSystemAutofill ? VaultDisk() : VaultDisk.appPrivate())
+    private let reachability = NWPathMonitor()
     static let sync: VaultSync = {
         let value = Bundle.main.object(forInfoDictionaryKey: "VaultSyncBaseURL") as? String
         let configured = value.flatMap(URL.init(string:))
@@ -48,7 +57,19 @@ final class VaultState {
     }()
     private static let bindingAccount = "sync-binding"
 
-    init() { refresh() }
+    init() {
+        refresh()
+        reachability.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.syncPending else { return }
+                self.scheduleSync()
+            }
+        }
+        reachability.start(queue: DispatchQueue(label: "work.keeppassword.sync-connectivity"))
+    }
+
+    deinit { reachability.cancel() }
 
     var items: [VaultItem] { opened?.payload.entries.filter { $0.deletedAt == nil } ?? [] }
     var spaces: [String] {
@@ -57,6 +78,14 @@ final class VaultState {
     var currentItems: [VaultItem] { items.filter { space == nil || $0.space == space } }
     var recentItems: [VaultItem] { recent.compactMap { id in currentItems.first { $0.id == id } } }
     var keyID: String? { opened?.key.id }
+    var syncSummary: String {
+        if binding == nil { return "设置云同步" }
+        if restoreRequiresManualSync || recovery != nil { return "同步暂停 · 等待确认" }
+        if syncStatusText.hasPrefix("同步暂停") { return syncStatusText }
+        if syncPending { return "有改动待同步" }
+        if let lastSync { return "已同步 · \(lastSync.formatted(.relative(presentation: .named)))" }
+        return "云同步"
+    }
 
     struct Recovery: Sendable {
         let key: VaultKey
@@ -87,6 +116,8 @@ final class VaultState {
             if authenticatingDevice { lockGeneration += 1 }
             pendingBackup = nil
             objectTask?.cancel()
+            automaticSyncTask?.cancel()
+            automaticSyncTask = nil
         }
     }
 
@@ -104,14 +135,35 @@ final class VaultState {
 
     func unlock(shortKey: String) async {
         guard let disk else { message = VaultError.unavailable.localizedDescription; return }
+        if let shortKeyRetryAfter, shortKeyRetryAfter > .now { return }
         await perform { generation in
-            let result = try await Task.detached(priority: .userInitiated) { try disk.unlock(shortKey: shortKey) }.value
+            let result: OpenVault
+            do {
+                result = try await Task.detached(priority: .userInitiated) { try disk.unlock(shortKey: shortKey) }.value
+            } catch VaultError.wrongKey {
+                failedShortKeys = min(10, failedShortKeys + 1)
+                UserDefaults.standard.set(failedShortKeys, forKey: "failedShortKeys")
+                if failedShortKeys >= 3 {
+                    let delay = min(300, 5 * (1 << (failedShortKeys - 3)))
+                    shortKeyRetryAfter = Date.now.addingTimeInterval(Double(delay))
+                    UserDefaults.standard.set(shortKeyRetryAfter, forKey: "shortKeyRetryAfter")
+                }
+                throw VaultError.wrongKey
+            }
             guard generation == lockGeneration else { return }
+            clearShortKeyRetry()
             opened = result
             AutofillIndex.refresh(with: result.payload)
             if deviceKeyNeedsRepair { await repairDeviceKey(result.key) }
         }
         didUnlock()
+    }
+
+    private func clearShortKeyRetry() {
+        failedShortKeys = 0
+        shortKeyRetryAfter = nil
+        UserDefaults.standard.removeObject(forKey: "failedShortKeys")
+        UserDefaults.standard.removeObject(forKey: "shortKeyRetryAfter")
     }
 
     func initialize(shortKey: String, restored: OpenVault? = nil, cloud: SyncBinding? = nil,
@@ -163,6 +215,7 @@ final class VaultState {
                 return vault
             }.value
             guard generation == lockGeneration else { return }
+            clearShortKeyRetry()
             opened = restored
             AutofillIndex.refresh(with: restored.payload)
             if deviceKeyNeedsRepair { await repairDeviceKey(restored.key) }
@@ -175,6 +228,7 @@ final class VaultState {
         await perform { generation in
             let shared = AppVariant.supportsSystemAutofill
             deviceUnlockIssue = nil
+            canRetryDeviceUnlock = (try? VaultKeychain.isDeviceUnlockEnabled(shared: shared)) == true
             authenticatingDevice = true
             defer { authenticatingDevice = false }
             do {
@@ -187,6 +241,7 @@ final class VaultState {
                     guard lockGeneration == generation else { return }
                     opened = result
                     deviceKeyNeedsRepair = false
+                    clearShortKeyRetry()
                     AutofillIndex.refresh(with: result.payload)
                 } catch VaultError.wrongKey {
                     guard lockGeneration == generation else { return }
@@ -221,7 +276,6 @@ final class VaultState {
         let shared = AppVariant.supportsSystemAutofill
         do {
             try await Task.detached(priority: .userInitiated) {
-                try VaultKeychain.delete(account: VaultKeychain.biometricAccount, shared: shared)
                 try VaultKeychain.enableDeviceKey(key, shared: shared)
             }.value
             deviceKeyNeedsRepair = false
@@ -277,12 +331,54 @@ final class VaultState {
     }
 
     func remove(_ ids: Set<UUID>) throws {
-        try change { payload in
-            let time = VaultPayload.timestamp()
+        let time = VaultPayload.timestamp()
+        var trash = try loadRecentlyDeleted()
+        let removed = items.filter { ids.contains($0.id) }
+        let removedIDs = Set(removed.map(\.id))
+        trash.removeAll { removedIDs.contains($0.id) }
+        trash += removed.map { original in
+            var item = original
+            item.deletedAt = time
+            return item
+        }
+        try change(recentlyDeleted: trash) { payload in
             for index in payload.entries.indices where ids.contains(payload.entries[index].id) {
                 payload.entries[index].remove(at: time)
             }
         }
+    }
+
+    func loadRecentlyDeleted() throws -> [VaultItem] {
+        guard !busy, let disk, let opened else { throw VaultError.unavailable }
+        let tombstones = Dictionary(uniqueKeysWithValues: opened.payload.entries.compactMap { item in
+            item.deletedAt.map { (item.id, $0) }
+        })
+        return try disk.recentlyDeleted(key: opened.key)
+            .filter { item in item.deletedAt.map { tombstones[item.id] == $0 } ?? false }
+            .sorted { ($0.deletedAt ?? "") > ($1.deletedAt ?? "") }
+    }
+
+    func recoverDeleted(_ id: UUID) throws {
+        let trash = try loadRecentlyDeleted()
+        guard var recovered = trash.first(where: { $0.id == id }) else { return }
+        recovered.deletedAt = nil
+        recovered.updatedAt = VaultPayload.timestamp()
+        try change(recentlyDeleted: trash.filter { $0.id != id }) { payload in
+            guard let index = payload.entries.firstIndex(where: { $0.id == id }) else { return }
+            payload.entries[index] = recovered
+        }
+    }
+
+    func previousBackup() throws -> Data {
+        guard opened != nil, let disk else { throw VaultError.unavailable }
+        return try disk.previousBackup()
+    }
+
+    func previewRestore(file: Data, keyFile: Data?, restoredKey: VaultKey? = nil) throws -> RestorePreview {
+        guard let opened else { throw VaultError.noVault }
+        let key = try restoredKey ?? keyFile.map { try VaultKey(file: $0) } ?? opened.key
+        let payload = try VaultArchive(file: file).open(key: key)
+        return RestorePreview(current: opened.payload, restored: payload)
     }
 
     func importCSV(_ items: [VaultItem]) throws {
@@ -297,10 +393,11 @@ final class VaultState {
         UserDefaults.standard.removeObject(forKey: "latestCSVImport")
     }
 
-    func change(_ mutation: (inout VaultPayload) -> Void) throws {
+    func change(recentlyDeleted: [VaultItem]? = nil, _ mutation: (inout VaultPayload) -> Void) throws {
         guard !busy, let disk, var vault = opened else { throw VaultError.unavailable }
         mutation(&vault.payload)
-        try disk.save(vault)
+        if binding != nil { setSyncPending(true) }
+        try disk.save(vault, recentlyDeleted: recentlyDeleted)
         opened = vault
         AutofillIndex.refresh(with: vault.payload)
         scheduleObjectBackup(vault)
@@ -329,15 +426,22 @@ final class VaultState {
     }
 
     private func scheduleSync() {
-        guard binding != nil, opened != nil, !restoreRequiresManualSync else { return }
-        automaticSyncTask?.cancel()
+        guard automaticSyncTask == nil, foreground, binding != nil, opened != nil,
+              !restoreRequiresManualSync, recovery == nil else { return }
         automaticSyncTask = Task {
-            do { try await Task.sleep(for: .seconds(1)) } catch { return }
-            automaticSyncTask = nil
-            guard !Task.isCancelled, opened != nil, !busy, recovery == nil else { return }
-            await perform { generation in
-                do { try await sync(generation: generation) }
-                catch { /* Sync status is visible in Settings. */ }
+            defer { if !Task.isCancelled { automaticSyncTask = nil } }
+            for delay in [1, 4, 15, 45] {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard foreground, opened != nil, !restoreRequiresManualSync, recovery == nil else { return }
+                if busy { continue }
+                var retry = false
+                await perform { generation in
+                    do { try await sync(generation: generation) }
+                    catch let error as URLError { retry = error.code != .cancelled }
+                    catch let error as SyncFailure { retry = error.status == 429 || (500...599).contains(error.status) }
+                    catch { }
+                }
+                if !retry { return }
             }
         }
     }
@@ -346,6 +450,38 @@ final class VaultState {
         guard var item = items.first(where: { $0.id == id }) else { return }
         item.favorite.toggle()
         do { try save(item) } catch { message = error.localizedDescription }
+    }
+
+    func moveItems(_ ids: Set<UUID>, to destination: String) throws {
+        try change { payload in
+            let timestamp = VaultPayload.timestamp()
+            for index in payload.entries.indices
+            where payload.entries[index].deletedAt == nil && ids.contains(payload.entries[index].id) {
+                payload.entries[index].space = destination
+                payload.entries[index].updatedAt = timestamp
+            }
+        }
+    }
+
+    func renameGrouping(_ previous: String, to name: String, isSpace: Bool) throws {
+        guard !name.isEmpty, previous != name else { return }
+        try change { payload in
+            let timestamp = VaultPayload.timestamp()
+            if isSpace {
+                payload.spaces = Array(Set(payload.spaces.map { $0 == previous ? name : $0 })).sorted()
+            } else {
+                payload.tags = Array(Set(payload.tags.map { $0 == previous ? name : $0 })).sorted()
+            }
+            for index in payload.entries.indices where payload.entries[index].deletedAt == nil {
+                if isSpace && payload.entries[index].space == previous {
+                    payload.entries[index].space = name
+                } else if !isSpace && payload.entries[index].tags.contains(previous) {
+                    payload.entries[index].tags = Array(Set(payload.entries[index].tags.map { $0 == previous ? name : $0 })).sorted()
+                } else { continue }
+                payload.entries[index].updatedAt = timestamp
+            }
+        }
+        if isSpace && space == previous { space = name }
     }
 
     func requestCode(email: String) async {
@@ -376,6 +512,9 @@ final class VaultState {
             try VaultKeychain.delete(account: Self.bindingAccount)
             self.binding = nil
             setRestoreSyncPause(false)
+            setSyncPending(false)
+            lastSync = nil
+            UserDefaults.standard.removeObject(forKey: "vaultLastSync")
             syncStatusText = ""
         }
     }
@@ -419,10 +558,15 @@ final class VaultState {
         }
     }
 
-    func restore(file: Data, keyFile: Data?, shortKey: String, restoredKey: VaultKey? = nil) async {
+    func restore(file: Data, keyFile: Data?, shortKey: String, restoredKey: VaultKey? = nil,
+                 preview: RestorePreview? = nil) async {
         guard let disk else { return }
         await perform { generation in
             let verified = try await Task.detached { try disk.unlock(shortKey: shortKey) }.value
+            if let preview, !preview.matchesCurrent(verified.payload) {
+                message = "保险库内容已变化，请重新预览还原。"
+                return
+            }
             let key = try restoredKey ?? keyFile.map { try VaultKey(file: $0) } ?? verified.key
             let payload = try VaultArchive(file: file).open(key: key)
             guard generation == lockGeneration else { return }
@@ -447,12 +591,38 @@ final class VaultState {
 
     func saveObjectConfig(_ configuration: ObjectBackupConfiguration) throws {
         try configuration.validate()
-        try VaultKeychain.write(JSONEncoder().encode(configuration), account: Self.objectConfigAccount)
+        try VaultKeychain.write(JSONEncoder().encode(configuration), account: objectConfigAccount)
     }
 
     func objectConfig() -> ObjectBackupConfiguration? {
-        guard let data = try? VaultKeychain.read(account: Self.objectConfigAccount) else { return nil }
+        guard let data = try? VaultKeychain.read(account: objectConfigAccount) else { return nil }
         return try? JSONDecoder().decode(ObjectBackupConfiguration.self, from: data)
+    }
+
+    private var objectConfigAccount: String {
+        activeObjectProfile.isEmpty ? Self.objectConfigAccount : Self.objectConfigAccount + "." + activeObjectProfile
+    }
+
+    func selectObjectProfile(_ name: String) {
+        guard name.isEmpty || objectProfiles.contains(name) else { return }
+        if name != activeObjectProfile {
+            pendingBackup = nil
+            objectTask?.cancel()
+            objectStatus = ""
+        }
+        activeObjectProfile = name
+        UserDefaults.standard.set(name, forKey: "activeObjectBackupProfile")
+    }
+
+    func addObjectProfile(_ proposedName: String) {
+        let name = proposedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.utf8.count <= 60 else { message = "请输入 60 字节以内的配置名称。"; return }
+        if !objectProfiles.contains(name) {
+            objectProfiles.append(name)
+            objectProfiles.sort()
+            UserDefaults.standard.set(objectProfiles, forKey: "objectBackupProfiles")
+        }
+        selectObjectProfile(name)
     }
 
     private func scheduleObjectBackup(_ session: OpenVault) {
@@ -480,17 +650,26 @@ final class VaultState {
         guard let disk, let opened, let binding else { return }
         do {
             let result = try await Self.sync.synchronize(opened, token: binding.deviceToken)
-            if result.payload != opened.payload { try disk.save(result) }
+            try Task.checkCancellation()
             guard generation == lockGeneration else { return }
+            if result.payload != opened.payload { try disk.save(result) }
             self.opened = result
             if result.payload != opened.payload { scheduleObjectBackup(result) }
             setRestoreSyncPause(false)
+            setSyncPending(false)
+            lastSync = .now
+            UserDefaults.standard.set(lastSync, forKey: "vaultLastSync")
             AutofillIndex.refresh(with: result.payload)
             syncStatusText = "已同步 · \(Date.now.formatted(date: .omitted, time: .shortened))"
         } catch {
             syncStatusText = "同步暂停 · \(error.localizedDescription)"
             throw error
         }
+    }
+
+    private func setSyncPending(_ value: Bool) {
+        syncPending = value
+        UserDefaults.standard.set(value, forKey: "vaultSyncPending")
     }
 
     private func setRestoreSyncPause(_ value: Bool) {

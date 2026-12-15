@@ -7,12 +7,20 @@ import KeepPasswordCore
 
     static func refresh(with payload: VaultPayload) {
         guard AppVariant.supportsSystemAutofill else { return }
-        let identities = FillCandidate.candidates(in: payload).flatMap { candidate in
+        let passwords = FillCandidate.candidates(in: payload).flatMap { candidate in
             Array(Set(candidate.hosts.flatMap { [$0, FillCandidate.domain($0)].compactMap { $0 } })).map { host in
                 ASPasswordCredentialIdentity(serviceIdentifier: .init(identifier: host, type: .domain),
                                              user: candidate.username, recordIdentifier: candidate.id)
             }
         }
+        let codes = FillCandidate.codeCandidates(in: payload).flatMap { candidate in
+            candidate.hosts.map { host in
+                ASOneTimeCodeCredentialIdentity(serviceIdentifier: .init(identifier: host, type: .domain),
+                                                label: candidate.username.isEmpty ? candidate.title : candidate.username,
+                                                recordIdentifier: candidate.id)
+            }
+        }
+        let identities: [any ASCredentialIdentity] = (passwords as [any ASCredentialIdentity]) + codes
         generation += 1
         let request = generation
         let previous = refreshTask
@@ -22,7 +30,7 @@ import KeepPasswordCore
             let store = ASCredentialIdentityStore.shared
             let state = await store.state()
             guard state.isEnabled, request == generation else { return }
-            try? await store.replaceCredentialIdentities(identities as [any ASCredentialIdentity])
+            try? await store.replaceCredentialIdentities(identities)
         }
     }
 }

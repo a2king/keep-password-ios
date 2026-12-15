@@ -12,6 +12,7 @@ let package = Package(
             cSettings: [.define("ARGON2_NO_THREADS")]
         ),
         .target(name: "KeepPasswordCore", dependencies: ["CArgon2"]),
-        .testTarget(name: "KeepPasswordCoreTests", dependencies: ["KeepPasswordCore"])
+        .testTarget(name: "KeepPasswordCoreTests", dependencies: ["KeepPasswordCore"],
+                    resources: [.copy("Fixtures")])
     ]
 )

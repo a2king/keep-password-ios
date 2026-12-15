@@ -35,6 +35,8 @@ public struct ObjectBackupConfiguration: Codable, Equatable, Sendable {
     var objectPrefix: String {
         prefix.split(separator: "/").joined(separator: "/") + (prefix.split(separator: "/").isEmpty ? "" : "/")
     }
+
+    var desktopBackupPrefix: String { objectPrefix + "keeppassword/backups/v1/" }
 }
 
 public struct ObjectBackupVersion: Identifiable, Hashable, Sendable {
@@ -72,9 +74,7 @@ public struct ObjectBackup: Sendable {
             parser.delegate = page
             parser.shouldResolveExternalEntities = false
             guard parser.parse(), page.validRoot else { throw VaultError.invalidData }
-            versions.append(contentsOf: page.objects.filter {
-                $0.key.hasPrefix(config.objectPrefix) && $0.key.hasSuffix(".kpbackup")
-            })
+            versions.append(contentsOf: page.objects.filter { supportedKey($0.key) })
             if !page.truncated { return versions.sorted { $0.date > $1.date } }
             let next = modern ? page.continuation : (page.continuation ?? page.objects.last?.key)
             guard let next, next != continuation else { throw VaultError.invalidData }
@@ -84,19 +84,24 @@ public struct ObjectBackup: Sendable {
     }
 
     public func upload(_ vault: OpenVault) async throws {
-        let key = config.objectPrefix + "KeepPassword-\(VaultPayload.timestamp().replacingOccurrences(of: ":", with: "-"))-\(UUID().uuidString).kpbackup"
+        let name = ObjectBackupArchive.desktopName(hasPassword: !config.backupPassword.isEmpty)
         let archive = try await Task.detached {
-            try ObjectBackupArchive.export(vault, password: config.backupPassword)
+            try ObjectBackupArchive.exportDesktop(vault, password: config.backupPassword, name: name)
         }.value
-        _ = try await perform(method: "PUT", object: key, body: archive)
+        _ = try await perform(method: "PUT", object: config.desktopBackupPrefix + name, body: archive)
     }
 
     public func download(_ version: ObjectBackupVersion) async throws -> Data {
-        guard version.key.hasPrefix(config.objectPrefix), version.key.hasSuffix(".kpbackup"),
+        guard supportedKey(version.key),
               !version.key.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
             throw VaultError.invalidData
         }
-        return try await perform(method: "GET", object: version.key)
+        return try await perform(method: "GET", object: version.key, limit: 32 * 1024 * 1024)
+    }
+
+    private func supportedKey(_ key: String) -> Bool {
+        (key.hasPrefix(config.objectPrefix) && key.hasSuffix(".kpbackup")) ||
+            (key.hasPrefix(config.desktopBackupPrefix) && key.hasSuffix(".kpb"))
     }
 
     /// Reads a user-selected key object in the configured bucket.
@@ -250,6 +255,37 @@ private final class ObjectPage: NSObject, XMLParserDelegate {
 }
 
 public enum ObjectBackupArchive {
+    static func desktopName(hasPassword: Bool) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd'T'HHmmssSSS'Z'"
+        let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        return "\(formatter.string(from: .now))-\(id)-\(hasPassword ? "key" : "data").kpb"
+    }
+
+    static func exportDesktop(_ vault: OpenVault, password: String, name: String) throws -> Data {
+        let archive = try VaultArchive.export(vault.payload, key: vault.key)
+        var envelope: DesktopKeyEnvelope?
+        if !password.isEmpty {
+            guard (12...1024).contains(password.utf16.count),
+                  !password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw VaultError.invalidData }
+            let kdf = try VaultKDF.create()
+            let cipher = try VaultCipher.seal(vault.key.bytes, using: kdf.derive(password),
+                                            aad: Self.desktopKeyAAD(vault.key.id))
+            envelope = DesktopKeyEnvelope(keyId: vault.key.id, salt: kdf.salt, nonce: cipher.nonce,
+                                          ciphertext: cipher.ciphertext, tag: cipher.tag)
+        }
+        let integrity = Data(HMAC<SHA256>.authenticationCode(
+            for: desktopAuthenticatedBytes(name: name, archive: archive, envelope: envelope),
+            using: desktopMACKey(vault.key)
+        ))
+        let bytes = try JSONEncoder().encode(DesktopSnapshot(version: 1, name: name, archive: archive,
+                                                              key: envelope, integrity: integrity))
+        guard bytes.count <= 32 * 1024 * 1024 else { throw VaultError.tooLarge }
+        return bytes
+    }
+
     public static func export(_ vault: OpenVault, password: String) throws -> Data {
         let archive = try VaultArchive.export(vault.payload, key: vault.key)
         if password.isEmpty { return archive }
@@ -261,7 +297,12 @@ public enum ObjectBackupArchive {
         ))
     }
 
-    public static func unwrap(_ bytes: Data, password: String, fallback: VaultKey? = nil) throws -> (archive: Data, key: VaultKey) {
+    public static func unwrap(_ bytes: Data, password: String, fallback: VaultKey? = nil,
+                              objectName: String? = nil) throws -> (archive: Data, key: VaultKey) {
+        guard bytes.count <= 32 * 1024 * 1024 else { throw VaultError.tooLarge }
+        if let snapshot = try? JSONDecoder().decode(DesktopSnapshot.self, from: bytes) {
+            return try unwrapDesktop(snapshot, password: password, fallback: fallback, objectName: objectName)
+        }
         if let wrapper = try? JSONDecoder().decode(WrappedBackup.self, from: bytes),
            wrapper.format == "keep-password-ios-object-backup", wrapper.version == 1 {
             let archive = try JSONEncoder().encode(wrapper.archive)
@@ -276,10 +317,83 @@ public enum ObjectBackupArchive {
         return (bytes, fallback)
     }
 
-    public static func restore(_ bytes: Data, password: String, key: VaultKey?) throws -> OpenVault {
-        let decoded = try unwrap(bytes, password: password, fallback: key)
+    public static func restore(_ bytes: Data, password: String, key: VaultKey?, objectName: String? = nil) throws -> OpenVault {
+        let decoded = try unwrap(bytes, password: password, fallback: key, objectName: objectName)
         let payload = try VaultArchive(file: decoded.archive).open(key: decoded.key)
         return OpenVault(key: decoded.key, payload: payload)
+    }
+
+    private static func unwrapDesktop(_ snapshot: DesktopSnapshot, password: String, fallback: VaultKey?,
+                                      objectName: String?) throws -> (archive: Data, key: VaultKey) {
+        guard snapshot.version == 1, !snapshot.archive.isEmpty, snapshot.integrity.count == 32,
+              !snapshot.name.isEmpty, snapshot.name.utf8.count <= 255,
+              objectName == nil || snapshot.name == objectName else { throw VaultError.invalidData }
+        let key: VaultKey
+        if let envelope = snapshot.key {
+            guard envelope.keyId.utf8.count == 12,
+                  envelope.keyId.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }),
+                  envelope.salt.count == 16, envelope.nonce.count == 12,
+                  envelope.ciphertext.count == 32, envelope.tag.count == 16 else { throw VaultError.invalidData }
+            if !password.isEmpty {
+                guard password.utf16.count <= 1024 else { throw VaultError.invalidData }
+                let kdf = VaultKDF(salt: envelope.salt, memoryKb: 65_536, iterations: 3, parallelism: 1)
+                let cipher = VaultCipher(nonce: envelope.nonce, tag: envelope.tag, ciphertext: envelope.ciphertext)
+                key = try VaultKey(bytes: cipher.open(using: kdf.derive(password), aad: desktopKeyAAD(envelope.keyId)))
+            } else if let fallback { key = fallback }
+            else { throw VaultError.wrongKey }
+            guard key.id == envelope.keyId else { throw VaultError.wrongKey }
+        } else if let fallback { key = fallback }
+        else { throw VaultError.wrongKey }
+        guard HMAC<SHA256>.isValidAuthenticationCode(snapshot.integrity,
+            authenticating: desktopAuthenticatedBytes(name: snapshot.name, archive: snapshot.archive, envelope: snapshot.key),
+            using: desktopMACKey(key)) else { throw VaultError.wrongKey }
+        return (snapshot.archive, key)
+    }
+
+    private static func desktopKeyAAD(_ id: String) -> String { "keep-password/object-backup/key/v1/" + id }
+
+    private static func desktopMACKey(_ key: VaultKey) -> SymmetricKey {
+        let mac = HMAC<SHA256>.authenticationCode(for: Data("keep-password/object-backup/auth/v1".utf8),
+                                                  using: SymmetricKey(data: key.bytes))
+        return SymmetricKey(data: Data(mac))
+    }
+
+    private static func desktopAuthenticatedBytes(name: String, archive: Data, envelope: DesktopKeyEnvelope?) -> Data {
+        var bytes = Data((name + "\n").utf8)
+        bytes.append(contentsOf: SHA256.hash(data: archive))
+        // The desktop authenticates System.Text.Json's fixed key field order and base64 byte values.
+        if let envelope {
+            let salt = envelope.salt.base64EncodedString()
+            let nonce = envelope.nonce.base64EncodedString()
+            let cipher = envelope.ciphertext.base64EncodedString()
+            let tag = envelope.tag.base64EncodedString()
+            let json = #"{"KeyId":""# + envelope.keyId + #"","Salt":""# + salt + #"","Nonce":""# + nonce +
+                #"","Ciphertext":""# + cipher + #"","Tag":""# + tag + #""}"#
+            bytes.append(contentsOf: json.utf8)
+        } else { bytes.append(contentsOf: "null".utf8) }
+        return bytes
+    }
+
+    private struct DesktopSnapshot: Codable {
+        let version: Int
+        let name: String
+        let archive: Data
+        let key: DesktopKeyEnvelope?
+        let integrity: Data
+        enum CodingKeys: String, CodingKey {
+            case version = "Version", name = "Name", archive = "Data", key = "Key", integrity = "Integrity"
+        }
+    }
+
+    private struct DesktopKeyEnvelope: Codable {
+        let keyId: String
+        let salt: Data
+        let nonce: Data
+        let ciphertext: Data
+        let tag: Data
+        enum CodingKeys: String, CodingKey {
+            case keyId = "KeyId", salt = "Salt", nonce = "Nonce", ciphertext = "Ciphertext", tag = "Tag"
+        }
     }
 
     private struct WrappedBackup: Codable {

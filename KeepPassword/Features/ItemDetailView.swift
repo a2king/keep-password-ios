@@ -12,6 +12,7 @@ struct ItemDetailView: View {
     var body: some View {
         List {
             Section {
+                ItemRow(item: item, showsSpace: true)
                 LabeledContent("类型", value: item.type.title)
                 LabeledContent("空间", value: item.space.isEmpty ? "未分类" : item.space)
                 if !item.url.isEmpty { FieldRow("网址", item.url) }
@@ -38,6 +39,16 @@ struct ItemDetailView: View {
 
             ForEach(Array(item.accounts.enumerated()), id: \.element.id) { index, account in
                 Section("账号 \(index + 1)") {
+                    if item.accounts.count > 1, index != 0 {
+                        Button("设为默认账号", systemImage: "star") {
+                            var updated = item
+                            let account = updated.accounts.remove(at: index)
+                            updated.accounts.insert(account, at: 0)
+                            do { try vault.save(updated) }
+                            catch { vault.message = error.localizedDescription }
+                        }
+                        .disabled(vault.busy)
+                    }
                     if !account.username.isEmpty { FieldRow("用户名", account.username) }
                     if !account.password.isEmpty { FieldRow("密码", account.password, secret: true) }
                     if let keyID = account.sshKeyId { LabeledContent("SSH 密钥", value: keyName(keyID)) }
@@ -165,6 +176,16 @@ struct FieldRow: View {
         .onDisappear { visible = false; copied = false }
         .onChange(of: phase) { _, next in if next != .active { visible = false; copied = false } }
         .onChange(of: captured) { _, next in if next { visible = false } }
+        .task(id: visible) {
+            guard visible else { return }
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            visible = false
+        }
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            copied = false
+        }
     }
 }
 

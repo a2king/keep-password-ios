@@ -17,10 +17,13 @@ private struct VaultRootView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.isSceneCaptured) private var captured
     @AppStorage("lockDelay") private var lockDelay = 0
+    @AppStorage("idleLockDelay") private var idleLockDelay = 0
     @State private var vault = VaultState()
     @State private var backgroundAt: Date?
     @State private var unlockSession = 0
     @State private var export = false
+    @State private var lastInteraction = Date.now
+    @State private var idleLocked = false
 
     private var shielded: Bool { phase != .active || captured }
 
@@ -29,23 +32,22 @@ private struct VaultRootView: View {
             if vault.opened != nil {
                 VaultTabs(vault: vault, lock: vault.lock)
             } else if vault.exists {
-                UnlockView(vault: vault)
+                UnlockView(vault: vault, automaticallyAuthenticates: !idleLocked)
                     .id(unlockSession)
             } else {
                 WelcomeView(vault: vault)
             }
         }
-        .background(WindowPrivacyShield(active: shielded))
+        .background(WindowPrivacyShield(active: shielded) { lastInteraction = .now })
         .accessibilityHidden(shielded)
         .allowsHitTesting(!shielded)
         .overlay {
             if shielded {
-                Rectangle().fill(Color(uiColor: .systemBackground))
-                    .ignoresSafeArea()
-                    .overlay { Label("Keep Password", systemImage: "lock.shield") }
+                VaultLockBackdrop()
             }
         }
         .onChange(of: phase) { _, next in
+            if next == .active { lastInteraction = .now }
             if next == .background {
                 vault.setForeground(false)
                 backgroundAt = .now
@@ -54,11 +56,28 @@ private struct VaultRootView: View {
             if next == .active, let date = backgroundAt {
                 if Date.now.timeIntervalSince(date) >= Double(lockDelay) { vault.lock() }
                 backgroundAt = nil
+                idleLocked = false
                 unlockSession += 1
                 vault.refresh()
                 vault.setForeground(true)
                 vault.didUnlock()
             }
+        }
+        .task(id: idleLockDelay) {
+            guard idleLockDelay > 0 else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                if phase == .active, vault.opened != nil, !vault.busy,
+                   Date.now.timeIntervalSince(lastInteraction) >= Double(idleLockDelay) {
+                    idleLocked = true
+                    vault.lock()
+                    unlockSession += 1
+                    lastInteraction = .now
+                }
+            }
+        }
+        .onChange(of: vault.opened != nil) { _, opened in
+            if opened { idleLocked = false; lastInteraction = .now }
         }
         .onChange(of: vault.pendingKeyExport) { _, value in export = value != nil }
         .fileExporter(isPresented: $export, document: VaultFile(bytes: vault.pendingKeyExport ?? Data()),
@@ -73,22 +92,67 @@ private struct VaultRootView: View {
     }
 }
 
+private struct VaultLockBackdrop: View {
+    var showsBrand = true
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        ZStack {
+            (scheme == .dark ? Color(red: 0.07, green: 0.08, blue: 0.15) : Color(red: 0.93, green: 0.95, blue: 1))
+            if !reduceTransparency {
+                RadialGradient(colors: [.indigo.opacity(scheme == .dark ? 0.55 : 0.25), .clear],
+                               center: .topLeading, startRadius: 15, endRadius: 460)
+                RadialGradient(colors: [.blue.opacity(0.20), .clear],
+                               center: .bottomTrailing, startRadius: 0, endRadius: 350)
+            }
+            if showsBrand {
+                VStack(spacing: 15) {
+                    Image(systemName: "lock.shield")
+                        .font(.system(size: 44, weight: .medium))
+                        .frame(width: 82, height: 82)
+                        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 25))
+                        .accessibilityHidden(true)
+                    Text("K Pwd").font(.largeTitle.weight(.semibold))
+                }
+                .offset(y: -45)
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
 private struct WindowPrivacyShield: UIViewRepresentable {
     let active: Bool
+    let interaction: () -> Void
 
     func makeUIView(context: Context) -> Anchor { Anchor() }
 
     func updateUIView(_ view: Anchor, context: Context) {
         view.active = active
+        view.interaction = interaction
         view.updateCover()
     }
 
-    static func dismantleUIView(_ view: Anchor, coordinator: ()) { view.cover.removeFromSuperview() }
+    static func dismantleUIView(_ view: Anchor, coordinator: ()) {
+        view.cover.removeFromSuperview()
+        view.activity.view?.removeGestureRecognizer(view.activity)
+    }
 
     final class Anchor: UIView {
         var active = false
+        var interaction: (() -> Void)?
+        fileprivate lazy var activity: ActivityRecognizer = {
+            let recognizer = ActivityRecognizer { [weak self] in self?.interaction?() }
+            recognizer.cancelsTouchesInView = false
+            recognizer.delaysTouchesBegan = false
+            recognizer.delaysTouchesEnded = false
+            return recognizer
+        }()
         fileprivate let cover: UIView = {
-            let view = UIView()
+            let view = UIHostingConfiguration { VaultLockBackdrop() }
+                .margins(.all, 0)
+                .makeContentView()
             view.backgroundColor = .systemBackground
             view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.accessibilityViewIsModal = true
@@ -99,6 +163,8 @@ private struct WindowPrivacyShield: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            activity.view?.removeGestureRecognizer(activity)
+            window?.addGestureRecognizer(activity)
             updateCover()
         }
 
@@ -111,10 +177,25 @@ private struct WindowPrivacyShield: UIViewRepresentable {
             window.bringSubviewToFront(cover)
         }
     }
+
+    fileprivate final class ActivityRecognizer: UIGestureRecognizer {
+        let interaction: () -> Void
+
+        init(interaction: @escaping () -> Void) {
+            self.interaction = interaction
+            super.init(target: nil, action: nil)
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            interaction()
+            state = .failed
+        }
+    }
 }
 
 private struct UnlockView: View {
     let vault: VaultState
+    let automaticallyAuthenticates: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.isSceneCaptured) private var captured
     @State private var attemptedDeviceUnlock = false
@@ -124,8 +205,15 @@ private struct UnlockView: View {
     @State private var resetsShortKey = false
     @ScaledMetric(relativeTo: .title) private var keypadButtonSize: CGFloat = 94
 
+    init(vault: VaultState, automaticallyAuthenticates: Bool) {
+        self.vault = vault
+        self.automaticallyAuthenticates = automaticallyAuthenticates
+        _attemptedDeviceUnlock = State(initialValue: !automaticallyAuthenticates)
+        _showsShortKey = State(initialValue: !automaticallyAuthenticates)
+    }
+
     private var canStartDeviceUnlock: Bool {
-        phase == .active && vault.foreground && !captured && !vault.busy && !attemptedDeviceUnlock
+        phase == .active && vault.foreground && !captured && !vault.busy && !attemptedDeviceUnlock && !resetsShortKey
     }
 
     var body: some View {
@@ -142,10 +230,15 @@ private struct UnlockView: View {
                         .background(.background)
                 }
             } else {
-                ProgressView("正在解锁保险库")
+                VStack {
+                    Spacer()
+                    ProgressView("正在解锁保险库")
+                        .padding(.bottom, 72)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { VaultLockBackdrop(showsBrand: !showsShortKey) }
         .disabled(vault.busy)
         .sheet(isPresented: $resetsShortKey) { ResetShortKeyView(vault: vault) }
         .onChange(of: phase) { _, next in
@@ -166,6 +259,12 @@ private struct UnlockView: View {
             Text(usesLegacyKey ? "输入旧版短密钥" : "输入六位短密钥").font(.title2.bold())
             if let issue = vault.deviceUnlockIssue {
                 Text(issue).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                if let until = vault.shortKeyRetryAfter, until > context.date {
+                    Text("请在 \(Int(ceil(until.timeIntervalSince(context.date)))) 秒后重试")
+                        .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                }
             }
             if usesLegacyKey {
                 SecureField("旧版短密钥", text: $shortKey)
@@ -194,6 +293,14 @@ private struct UnlockView: View {
                 usesLegacyKey.toggle()
             }
             .font(.footnote)
+            if vault.canRetryDeviceUnlock || !automaticallyAuthenticates {
+                Button("重试面容或指纹识别", systemImage: "faceid") {
+                    shortKey = ""
+                    showsShortKey = false
+                    attemptedDeviceUnlock = false
+                }
+                .font(.footnote)
+            }
         }
         .padding()
         .frame(maxWidth: 390)

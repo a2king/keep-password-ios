@@ -13,6 +13,7 @@ struct TransferView: View {
     @State private var exportBytes = Data()
     @State private var showCSVExport = false
     @State private var restoreConfirmation = false
+    @State private var restorePreview: RestorePreview?
     @State private var shortKey = ""
     @State private var csv: CSVPreview?
     @State private var undo = false
@@ -39,10 +40,21 @@ struct TransferView: View {
                     } catch { vault.message = error.localizedDescription }
                 }
                 Button(file == nil ? "选择加密备份" : "已选择加密备份") { choose(.backup) }
+                Button("选择本机回退备份") {
+                    do { file = try vault.previousBackup(); keyFile = nil }
+                    catch { vault.message = "无法读取本机回退备份。" }
+                }
                 if file != nil {
                     Button(keyFile == nil ? "选择其他 .kpkey（可选）" : "已选择恢复密钥") { choose(.key) }
                     SecureField("当前短密钥", text: $shortKey)
-                    Button("还原备份", role: .destructive) { restoreConfirmation = true }.disabled(shortKey.isEmpty)
+                    Button("预览还原") {
+                        guard let file else { return }
+                        do {
+                            restorePreview = try vault.previewRestore(file: file, keyFile: keyFile)
+                            restoreConfirmation = true
+                        } catch { vault.message = error.localizedDescription }
+                    }
+                    .disabled(shortKey.isEmpty)
                 }
             }
             Section("CSV") {
@@ -87,12 +99,16 @@ struct TransferView: View {
         } message: { Text("CSV 含明文账号、密码和验证码密钥。") }
         .confirmationDialog("用该备份替换当前保险库？", isPresented: $restoreConfirmation, titleVisibility: .visible) {
             Button("验证并还原", role: .destructive) {
-                guard let file else { return }
+                guard let file, let restorePreview else { return }
                 let secret = shortKey
                 shortKey = ""
-                Task { await vault.restore(file: file, keyFile: keyFile, shortKey: secret) }
+                Task { await vault.restore(file: file, keyFile: keyFile, shortKey: secret, preview: restorePreview) }
             }
-        } message: { Text("覆盖前会在本机保留一份加密回退备份。") }
+        } message: {
+            if let restorePreview {
+                Text("新增 \(restorePreview.added) 项，更改 \(restorePreview.changed) 项，移除 \(restorePreview.removed) 项。覆盖前会保留本机加密备份。")
+            }
+        }
         .confirmationDialog("撤销本次导入？", isPresented: $undo, titleVisibility: .visible) {
             Button("撤销导入", role: .destructive) {
                 do { try vault.undoCSVImport() }

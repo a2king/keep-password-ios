@@ -126,6 +126,22 @@ public struct VaultItem: Codable, Equatable, Identifiable, Sendable {
         return values.contains { $0.localizedStandardContains(query) }
     }
 
+    public var alphabeticalName: String {
+        name.applyingTransform(.toLatin, reverse: false)?
+            .folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? name
+    }
+
+    public func matchesSearch(_ query: String) -> Bool {
+        if matches(query) { return true }
+        let latin = alphabeticalName
+        let words = latin.split { !$0.isLetter && !$0.isNumber }
+        let condensed = words.joined()
+        let initials = String(words.compactMap(\.first))
+        let term = query.split(whereSeparator: \.isWhitespace).joined()
+        return !term.isEmpty && (condensed.localizedStandardContains(term) || initials.localizedStandardContains(term))
+    }
+
     public mutating func remove(at timestamp: String) {
         let identifier = id
         let originalKind = kind

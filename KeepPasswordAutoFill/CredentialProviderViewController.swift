@@ -25,7 +25,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
         let identity = credentialRequest.credentialIdentity
-        showList(services: [identity.serviceIdentifier.identifier], requestedID: identity.recordIdentifier)
+        showList(services: [identity.serviceIdentifier.identifier], requestedID: identity.recordIdentifier,
+                 forCodes: credentialRequest is ASOneTimeCodeCredentialRequest)
     }
 
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
@@ -33,9 +34,14 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         showList(services: serviceIdentifiers.map(\.identifier), requestedID: nil)
     }
 
-    private func showList(services: [String], requestedID: String?) {
+    override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
+        showList(services: serviceIdentifiers.map(\.identifier), requestedID: nil, forCodes: true)
+    }
+
+    private func showList(services: [String], requestedID: String?, forCodes: Bool = false) {
         show(ProviderView(
             services: services, requestedID: requestedID, configuration: nil,
+            forCodes: forCodes,
             authenticate: { [weak self] candidate in self?.fill(candidate) },
             select: { [weak self] candidate in self?.fill(candidate) },
             close: { [weak self] in self?.extensionContext.cancelRequest(withError: ASExtensionError(.userCanceled)) }
@@ -43,6 +49,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     }
 
     private func fill(_ candidate: FillCandidate) {
+        if let otp = candidate.oneTimeCode {
+            extensionContext.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: otp.value().code),
+                                                        completionHandler: nil)
+            return
+        }
         extensionContext.completeRequest(withSelectedCredential: ASPasswordCredential(
             user: candidate.username, password: candidate.password
         ), completionHandler: nil)
@@ -69,6 +80,7 @@ private struct ProviderView: View {
     let services: [String]
     let requestedID: String?
     let configuration: String?
+    var forCodes = false
     let authenticate: (FillCandidate) -> Void
     let select: (FillCandidate) -> Void
     let close: () -> Void
@@ -82,7 +94,7 @@ private struct ProviderView: View {
 
     private var candidates: [FillCandidate] {
         guard let vault else { return [] }
-        let all = FillCandidate.candidates(in: vault.payload)
+        let all = candidateList(in: vault)
         let matching = all.filter { candidate in services.contains(where: candidate.matches) }
         if !query.isEmpty {
             return all.filter { $0.username.localizedStandardContains(query) || $0.title.localizedStandardContains(query) }
@@ -108,7 +120,7 @@ private struct ProviderView: View {
                             }
                         }
                     }
-                    .searchable(text: $query, prompt: "搜索登录账号")
+                    .searchable(text: $query, prompt: forCodes ? "搜索验证码" : "搜索登录账号")
                     .safeAreaInset(edge: .bottom) {
                         if let error { Text(error).font(.footnote).padding().background(.regularMaterial) }
                     }
@@ -129,18 +141,18 @@ private struct ProviderView: View {
             } }
             .navigationTitle("Keep Password")
             .navigationBarTitleDisplayMode(.inline)
-            .confirmationDialog("填充选择的账号？", isPresented: Binding(
+            .confirmationDialog(forCodes ? "填充选择的验证码？" : "填充选择的账号？", isPresented: Binding(
                 get: { selection != nil }, set: { if !$0 { selection = nil } }
             ), titleVisibility: .visible) {
                 if let selection {
                     Button("仅此次") { select(selection) }
-                    Button("记住此网站并填充") {
+                    if !forCodes { Button("记住此网站并填充") {
                         guard let service = services.first, vault != nil else { return }
                         do {
                             try FillAssociationQueue.add(candidate: selection, service: service)
                             select(selection)
                         } catch { self.error = error.localizedDescription }
-                    }
+                    } }
                 }
             }
         }
@@ -160,7 +172,7 @@ private struct ProviderView: View {
                 try VaultDisk().unlock(key: VaultKeychain.deviceKey())
             }.value
             if phase != .background && !captured {
-                if let requestedID, let candidate = FillCandidate.candidates(in: session.payload)
+                if let requestedID, let candidate = candidateList(in: session)
                     .first(where: { $0.id == requestedID && services.contains(where: $0.matches) }) {
                     authenticate(candidate)
                 } else {
@@ -170,5 +182,9 @@ private struct ProviderView: View {
         } catch {
             self.error = "无法通过设备认证解锁。请先在主 App 的设置中启用设备解锁。"
         }
+    }
+
+    private func candidateList(in session: OpenVault) -> [FillCandidate] {
+        forCodes ? FillCandidate.codeCandidates(in: session.payload) : FillCandidate.candidates(in: session.payload)
     }
 }

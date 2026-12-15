@@ -10,7 +10,7 @@ struct SearchView: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return [] }
         let candidates = searchesAllSpaces ? vault.items : vault.currentItems
-        return candidates.filter { $0.matches(term) }
+        return candidates.filter { $0.matchesSearch(term) }
     }
 
     var body: some View {

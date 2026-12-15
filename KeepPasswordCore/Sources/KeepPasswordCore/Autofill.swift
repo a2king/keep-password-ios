@@ -8,6 +8,7 @@ public struct FillCandidate: Identifiable, Sendable {
     public let username: String
     public let password: String
     public let hosts: [String]
+    public var oneTimeCode: OTP? = nil
 
     public static func candidates(in vault: VaultPayload) -> [Self] {
         vault.entries.filter { $0.deletedAt == nil && $0.type == .login }.flatMap { item in
@@ -21,8 +22,22 @@ public struct FillCandidate: Identifiable, Sendable {
         }
     }
 
+    public static func codeCandidates(in vault: VaultPayload) -> [Self] {
+        vault.entries.filter { $0.deletedAt == nil }.flatMap { item in
+            item.accounts.compactMap { account in
+                guard let secret = account.totpSecret, let otp = try? OTP(secret) else { return nil }
+                let prefix = "autofillDomain.\(account.id.uuidString)."
+                let hosts = ([item.url] + item.fields.filter { $0.key.hasPrefix(prefix) }.map(\.value)).compactMap(host)
+                return Self(itemID: item.id, accountID: account.id, title: item.name, username: account.username,
+                            password: "", hosts: Array(Set(hosts)).sorted(), oneTimeCode: otp)
+            }
+        }
+    }
+
     public func matches(service: String) -> Bool {
-        guard let requested = Self.host(service), let domain = Self.domain(requested) else { return false }
+        guard let requested = Self.host(service) else { return false }
+        if oneTimeCode != nil { return hosts.contains(requested) }
+        guard let domain = Self.domain(requested) else { return false }
         return hosts.contains { Self.domain($0) == domain }
     }
 
