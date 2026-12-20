@@ -88,6 +88,11 @@ public struct VaultDisk: Sendable {
 
     public func unlock(key: VaultKey) throws -> OpenVault { try open(read(), key: key) }
 
+    public func prepareKeyUnlock() throws -> @Sendable (VaultKey) throws -> OpenVault {
+        let document = try read()
+        return { key in try open(document, key: key) }
+    }
+
     public func save(_ session: OpenVault, recentlyDeleted: [VaultItem]? = nil) throws {
         var document = try read()
         guard document.keyId == session.key.id else { throw VaultError.wrongKey }
@@ -192,7 +197,7 @@ public struct VaultDisk: Sendable {
     }
 }
 
-private struct LocalVaultDocument: Codable {
+private struct LocalVaultDocument: Codable, Sendable {
     var version = 3
     let keyId: String
     let kdf: VaultKDF

@@ -117,6 +117,9 @@ final class FeatureTests: XCTestCase {
         XCTAssertThrowsError(try disk.unlock(shortKey: "new passphrase"))
         XCTAssertEqual(try disk.unlock(shortKey: "012345").payload, old.payload)
         XCTAssertEqual(try disk.unlock(key: old.key).payload, old.payload)
+        let prepared = try disk.prepareKeyUnlock()
+        XCTAssertEqual(try prepared(old.key).payload, old.payload)
+        XCTAssertThrowsError(try prepared(VaultKey.generate()))
         let rotated = OpenVault(key: try VaultKey.generate(), payload: old.payload)
         try disk.replace(rotated, shortKey: "012345")
         XCTAssertThrowsError(try disk.unlock(key: old.key)) { error in

@@ -160,6 +160,7 @@ final class VaultState {
     }
 
     private func clearShortKeyRetry() {
+        guard failedShortKeys != 0 || shortKeyRetryAfter != nil else { return }
         failedShortKeys = 0
         shortKeyRetryAfter = nil
         UserDefaults.standard.removeObject(forKey: "failedShortKeys")
@@ -231,13 +232,20 @@ final class VaultState {
             canRetryDeviceUnlock = (try? VaultKeychain.isDeviceUnlockEnabled(shared: shared)) == true
             authenticatingDevice = true
             defer { authenticatingDevice = false }
+            async let prepared = Task.detached(priority: .userInitiated) {
+                try? disk.prepareKeyUnlock()
+            }.value
             do {
                 let key = try await Task.detached(priority: .userInitiated) {
                     try VaultKeychain.biometricDeviceKey(shared: shared)
                 }.value
                 guard lockGeneration == generation else { return }
                 do {
-                    let result = try await Task.detached(priority: .userInitiated) { try disk.unlock(key: key) }.value
+                    let openPrepared = await prepared
+                    let result = try await Task.detached(priority: .userInitiated) {
+                        if let openPrepared { return try openPrepared(key) }
+                        return try disk.unlock(key: key)
+                    }.value
                     guard lockGeneration == generation else { return }
                     opened = result
                     deviceKeyNeedsRepair = false

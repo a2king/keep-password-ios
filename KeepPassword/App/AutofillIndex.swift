@@ -7,6 +7,22 @@ import KeepPasswordCore
 
     static func refresh(with payload: VaultPayload) {
         guard AppVariant.supportsSystemAutofill else { return }
+        generation += 1
+        let request = generation
+        let previous = refreshTask
+        refreshTask = Task {
+            await previous?.value
+            guard request == generation else { return }
+            let store = ASCredentialIdentityStore.shared
+            let state = await store.state()
+            guard state.isEnabled, request == generation else { return }
+            let identities = await Task.detached(priority: .utility) { makeIdentities(from: payload) }.value
+            guard request == generation else { return }
+            try? await store.replaceCredentialIdentities(identities)
+        }
+    }
+
+    private nonisolated static func makeIdentities(from payload: VaultPayload) -> [any ASCredentialIdentity] {
         let passwords = FillCandidate.candidates(in: payload).flatMap { candidate in
             Array(Set(candidate.hosts.flatMap { [$0, FillCandidate.domain($0)].compactMap { $0 } })).map { host in
                 ASPasswordCredentialIdentity(serviceIdentifier: .init(identifier: host, type: .domain),
@@ -20,17 +36,6 @@ import KeepPasswordCore
                                                 recordIdentifier: candidate.id)
             }
         }
-        let identities: [any ASCredentialIdentity] = (passwords as [any ASCredentialIdentity]) + codes
-        generation += 1
-        let request = generation
-        let previous = refreshTask
-        refreshTask = Task {
-            await previous?.value
-            guard request == generation else { return }
-            let store = ASCredentialIdentityStore.shared
-            let state = await store.state()
-            guard state.isEnabled, request == generation else { return }
-            try? await store.replaceCredentialIdentities(identities)
-        }
+        return (passwords as [any ASCredentialIdentity]) + codes
     }
 }

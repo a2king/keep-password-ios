@@ -7,6 +7,7 @@ struct ItemsView: View {
     @Binding var favoritesOnly: Bool
     @State private var tag: String?
     @State private var draft: VaultItem?
+    @State private var editMode = EditMode.inactive
     @State private var selection: Set<VaultItem.ID> = []
     @State private var confirmsDelete = false
     @AppStorage("itemSort") private var sort = ItemSort.name
@@ -55,7 +56,7 @@ struct ItemsView: View {
     }
 
     var body: some View {
-        List(selection: $selection) {
+        List(selection: editMode.isEditing ? $selection : nil) {
             if sort == .name {
                 ForEach(alphabeticalSections, id: \.letter) { section in
                     Section(section.letter) {
@@ -143,6 +144,8 @@ struct ItemsView: View {
         }
         .onChange(of: vault.space) { tag = nil; selection = [] }
         .onChange(of: filteredItems.map(\.id)) { _, ids in selection.formIntersection(ids) }
+        .onChange(of: editMode) { _, mode in if !mode.isEditing { selection = [] } }
+        .environment(\.editMode, $editMode)
     }
 
     private func applySelection(_ action: (Set<VaultItem.ID>) throws -> Void) {
@@ -150,21 +153,24 @@ struct ItemsView: View {
         catch { vault.message = error.localizedDescription }
     }
 
-    private func row(_ item: VaultItem) -> some View {
-        NavigationLink(value: item.id) { ItemRow(item: item) }
-            .tag(item.id)
-            .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                Button(item.favorite ? "取消收藏" : "收藏", systemImage: item.favorite ? "star.slash" : "star") {
-                    vault.toggleFavorite(item.id)
+    @ViewBuilder private func row(_ item: VaultItem) -> some View {
+        if editMode.isEditing {
+            ItemRow(item: item).tag(item.id)
+        } else {
+            NavigationLink(value: item.id) { ItemRow(item: item) }
+                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                    Button(item.favorite ? "取消收藏" : "收藏", systemImage: item.favorite ? "star.slash" : "star") {
+                        vault.toggleFavorite(item.id)
+                    }
+                    .tint(.orange)
+                    .disabled(vault.busy)
                 }
-                .tint(.orange)
-                .disabled(vault.busy)
-            }
-            .swipeActions(allowsFullSwipe: false) {
-                if let username = item.accounts.first?.username, !username.isEmpty {
-                    Button("复制账号", systemImage: "person.crop.rectangle") { copySecret(username) }
-                        .tint(.indigo)
+                .swipeActions(allowsFullSwipe: false) {
+                    if let username = item.accounts.first?.username, !username.isEmpty {
+                        Button("复制账号", systemImage: "person.crop.rectangle") { copySecret(username) }
+                            .tint(.indigo)
+                    }
                 }
-            }
+        }
     }
 }

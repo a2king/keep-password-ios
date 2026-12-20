@@ -38,7 +38,9 @@ private struct VaultRootView: View {
                 WelcomeView(vault: vault)
             }
         }
-        .background(WindowPrivacyShield(active: shielded) { lastInteraction = .now })
+        .background(WindowPrivacyShield(active: shielded) {
+            if idleLockDelay > 0 { lastInteraction = .now }
+        })
         .accessibilityHidden(shielded)
         .allowsHitTesting(!shielded)
         .overlay {
