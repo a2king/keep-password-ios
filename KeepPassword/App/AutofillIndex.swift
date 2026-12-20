@@ -36,6 +36,12 @@ import KeepPasswordCore
                                                 recordIdentifier: candidate.id)
             }
         }
-        return (passwords as [any ASCredentialIdentity]) + codes
+        let keys = payload.entries.compactMap { item -> ASPasskeyCredentialIdentity? in
+            guard item.deletedAt == nil, let key = item.passkey else { return nil }
+            return ASPasskeyCredentialIdentity(relyingPartyIdentifier: key.rp, userName: key.username,
+                                               credentialID: key.credentialID, userHandle: key.handle,
+                                               recordIdentifier: item.id.uuidString)
+        }
+        return (passwords as [any ASCredentialIdentity]) + codes + keys
     }
 }

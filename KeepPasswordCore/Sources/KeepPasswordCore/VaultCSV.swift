@@ -145,7 +145,7 @@ public struct VaultCSV: Sendable {
 
     public static func export(_ items: [VaultItem]) -> Data {
         var rows = [CSVField.allCases.map(\.rawValue)]
-        for item in items where item.deletedAt == nil {
+        for item in items where item.deletedAt == nil && item.passkey == nil {
             let accounts = item.accounts.isEmpty ? [VaultAccount()] : item.accounts
             for account in accounts {
                 let values: [CSVField: String] = [

@@ -50,6 +50,18 @@ public enum VaultMerge {
             guard let cloud = byID.removeValue(forKey: item.id) else { return item }
             let useCloud = choices[item.id] ?? newer(cloud, than: item)
             var winner = useCloud ? cloud : item
+            // Older peers can omit fields they do not understand. Empty arrays explicitly clear them.
+            if choices[item.id] == nil, winner.deletedAt == nil {
+                let other = useCloud ? item : cloud
+                if other.deletedAt == nil {
+                    if winner.attachments == nil { winner.attachments = other.attachments }
+                    if winner.passkey == nil { winner.passkey = other.passkey }
+                    for i in winner.accounts.indices where winner.accounts[i].history == nil {
+                        let id = winner.accounts[i].id
+                        winner.accounts[i].history = other.accounts.first { $0.id == id }?.history
+                    }
+                }
+            }
             if recordResolution, item != cloud, !useCloud {
                 let latest = max(Self.date(item.updatedAt ?? item.deletedAt), Self.date(cloud.updatedAt ?? cloud.deletedAt))
                 winner.updatedAt = max(Date.now, latest.addingTimeInterval(1))

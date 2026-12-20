@@ -31,6 +31,7 @@ public struct VaultAccount: Codable, Equatable, Identifiable, Sendable {
     public var id = UUID()
     public var username = ""
     public var password = ""
+    public var history: [PasswordRevision]?
     public var note: String?
     public var totpSecret: String?
     public var auth: String?
@@ -71,6 +72,8 @@ public struct VaultItem: Codable, Equatable, Identifiable, Sendable {
     public var customFields: [VaultCustomField] = []
     public var sshKeyId: UUID?
     public var nodes: [VaultNode] = []
+    public var attachments: [VaultAttachment]?
+    public var passkey: StoredPasskey?
     public var updatedAt: String?
     public var deletedAt: String?
 
@@ -82,7 +85,7 @@ public struct VaultItem: Codable, Equatable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, kind, name, url, note, accounts, space, tags, favorite
-        case fields, customFields, sshKeyId, nodes, updatedAt, deletedAt
+        case fields, customFields, sshKeyId, nodes, updatedAt, deletedAt, attachments, passkey
     }
 
     private enum LegacyKeys: String, CodingKey { case username, password, totpSecret }
@@ -101,6 +104,14 @@ public struct VaultItem: Codable, Equatable, Identifiable, Sendable {
         customFields = try values.decodeIfPresent([VaultCustomField].self, forKey: .customFields) ?? []
         sshKeyId = try values.decodeIfPresent(UUID.self, forKey: .sshKeyId)
         nodes = try values.decodeIfPresent([VaultNode].self, forKey: .nodes) ?? []
+        attachments = try values.decodeIfPresent([VaultAttachment].self, forKey: .attachments)
+        passkey = try values.decodeIfPresent(StoredPasskey.self, forKey: .passkey)
+        if let attachments {
+            guard Set(attachments.map(\.id)).count == attachments.count,
+                  attachments.allSatisfy({ $0.bytes.count <= VaultAttachment.limit && $0.isValid }) else {
+                throw VaultError.invalidData
+            }
+        }
         updatedAt = try values.decodeIfPresent(String.self, forKey: .updatedAt)
         deletedAt = try values.decodeIfPresent(String.self, forKey: .deletedAt)
         if let accounts = try values.decodeIfPresent([VaultAccount].self, forKey: .accounts) {
@@ -127,7 +138,8 @@ public struct VaultItem: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var alphabeticalName: String {
-        name.applyingTransform(.toLatin, reverse: false)?
+        if name.utf8.allSatisfy({ $0 < 128 }) { return name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
+        return name.applyingTransform(.toLatin, reverse: false)?
             .folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? name
     }

@@ -8,12 +8,25 @@ struct VaultSettingsView: View {
     @AppStorage("lockDelay") private var lockDelay = 0
     @AppStorage("idleLockDelay") private var idleLockDelay = 0
     @Environment(\.scenePhase) private var phase
+    @State private var naming = false
+    @State private var newName = ""
     @State private var probeMessage = ""
     @State private var shortKey = ""
     @State private var exportingKey = false
 
     var body: some View {
         Form {
+            Section {
+                VaultSwitcher(vault: vault)
+                Button("添加保险库", systemImage: "plus") { naming = true }.disabled(vault.busy)
+            } header: { Text("保险库") } footer: {
+                Text("名称会在锁屏显示。切换时锁定当前库，系统自动填充仅使用主库。完整迁移请在新库导入加密备份。")
+            }
+            .alert("新保险库", isPresented: $naming) {
+                TextField("名称", text: $newName)
+                Button("继续") { vault.addVault(newName); newName = "" }
+                Button("取消", role: .cancel) { newName = "" }
+            }
             Section("安全") {
                 if let id = vault.keyID { LabeledContent("密钥编号", value: id) }
                 Button("立即锁定", action: lock)
@@ -52,7 +65,7 @@ struct VaultSettingsView: View {
                 NavigationLink("空间与标签") { GroupingSettingsView(vault: vault) }
             }
 
-            if AppVariant.supportsSystemAutofill {
+            if vault.systemFill {
                 Section {
                     Button("开始检测") { refreshProbe(start: true) }
                     Button("刷新结果") { refreshProbe() }
@@ -100,7 +113,7 @@ struct VaultSettingsView: View {
     }
 
     private func refreshProbe(start: Bool = false) {
-        guard AppVariant.supportsSystemAutofill else { return }
+        guard vault.systemFill else { return }
         do {
             let probe = try AppGroupProbe()
             if start { try probe.start() }
@@ -303,5 +316,20 @@ struct RecoveryView: View {
             .navigationTitle("恢复同步")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
         }
+    }
+}
+
+struct VaultSwitcher: View {
+    let vault: VaultState
+    var body: some View {
+        Menu {
+            Button("主保险库") { vault.switchTo = "" }.disabled(vault.profile.isEmpty)
+            ForEach(VaultState.profiles.keys.sorted(), id: \.self) { id in
+                Button(VaultState.profiles[id] ?? "") { vault.switchTo = id }.disabled(vault.profile == id)
+            }
+        } label: {
+            Label(vault.profileName, systemImage: "lock.rectangle.stack")
+        }
+        .disabled(vault.busy)
     }
 }

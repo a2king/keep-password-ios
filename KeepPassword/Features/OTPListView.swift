@@ -4,12 +4,13 @@ import SwiftUI
 struct OTPListView: View {
     let vault: VaultState
     let openItem: (VaultItem.ID) -> Void
+    @State private var pinnedOnly = false
     @State private var creating = false
     @State private var query = ""
 
     var body: some View {
         List {
-            let items = vault.currentItems.sorted { $0.favorite && !$1.favorite }
+            let items = vault.currentItems.filter { !pinnedOnly || $0.favorite }.sorted { $0.favorite && !$1.favorite }
             ForEach(items) { item in
                 ForEach(item.accounts) { account in
                     if let secret = account.totpSecret, let otp = try? OTP(secret) {
@@ -34,6 +35,9 @@ struct OTPListView: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { SpacePicker(vault: vault) }
             ToolbarItem(placement: .topBarTrailing) {
+                Button(pinnedOnly ? "显示全部" : "仅看置顶", systemImage: pinnedOnly ? "pin.fill" : "pin") {
+                    pinnedOnly.toggle()
+                }
                 Button("添加验证码", systemImage: "plus") { creating = true }
             }
         }

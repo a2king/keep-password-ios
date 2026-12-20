@@ -13,7 +13,10 @@ enum AppVariant {
 
 @MainActor @Observable
 final class VaultState {
-    private(set) var opened: OpenVault?
+    private(set) var revision = 0
+    private(set) var opened: OpenVault? {
+        didSet { revision &+= 1 }
+    }
     private(set) var exists = false
     private(set) var busy = false
     private(set) var deviceUnlockEnabled: Bool?
@@ -24,30 +27,53 @@ final class VaultState {
     var pendingKeyExport: Data?
     private(set) var binding: SyncBinding?
     private(set) var syncStatusText = ""
-    private(set) var syncPending = UserDefaults.standard.bool(forKey: "vaultSyncPending")
-    private(set) var lastSync = UserDefaults.standard.object(forKey: "vaultLastSync") as? Date
+    private(set) var syncPending: Bool
+    private(set) var lastSync: Date?
     private(set) var canRetryDeviceUnlock = false
-    private(set) var shortKeyRetryAfter = UserDefaults.standard.object(forKey: "shortKeyRetryAfter") as? Date
-    private var failedShortKeys = UserDefaults.standard.integer(forKey: "failedShortKeys")
+    private(set) var shortKeyRetryAfter: Date?
+    private var failedShortKeys: Int
     private(set) var recovery: Recovery?
     private(set) var completedRecovery = 0
     private(set) var objectStatus = ""
-    private(set) var objectProfiles = UserDefaults.standard.stringArray(forKey: "objectBackupProfiles") ?? []
-    private(set) var activeObjectProfile = UserDefaults.standard.string(forKey: "activeObjectBackupProfile") ?? ""
+    private(set) var objectProfiles: [String]
+    private(set) var activeObjectProfile: String
     private var objectTask: Task<Void, Never>?
     private var pendingBackup: OpenVault?
     private var authenticatingDevice = false
     private var deviceKeyNeedsRepair = false
-    private(set) var importedIDs: Set<UUID> = Set(
-        (UserDefaults.standard.stringArray(forKey: "latestCSVImport") ?? []).compactMap(UUID.init(uuidString:))
-    )
+    private(set) var importedIDs: Set<UUID>
     private static let objectConfigAccount = "object-backup-config"
-    private var recent: [UUID] = (UserDefaults.standard.stringArray(forKey: "recentVaultItems") ?? [])
-        .compactMap(UUID.init(uuidString:))
+    private var recent: [UUID]
     private var automaticSyncTask: Task<Void, Never>?
-    private var restoreRequiresManualSync = UserDefaults.standard.bool(forKey: "restoreRequiresManualSync")
+    private var restoreRequiresManualSync: Bool
     private var lockGeneration = 0
-    private let disk = try? (AppVariant.supportsSystemAutofill ? VaultDisk() : VaultDisk.appPrivate())
+    private let disk: VaultDisk?
+    let profile: String
+    var switchTo: String?
+    var systemFill: Bool { profile.isEmpty && AppVariant.supportsSystemAutofill }
+    var profileName: String { Self.profiles[profile] ?? "主保险库" }
+    static var profiles: [String: String] {
+        UserDefaults.standard.dictionary(forKey: "vaultProfiles") as? [String: String] ?? [:]
+    }
+
+    func addVault(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !busy, !name.isEmpty, name != "主保险库", !Self.profiles.values.contains(name) else {
+            message = "请使用不同的保险库名称。"
+            return
+        }
+        let id = UUID().uuidString
+        var profiles = Self.profiles
+        profiles[id] = name
+        UserDefaults.standard.set(profiles, forKey: "vaultProfiles")
+        switchTo = id
+    }
+
+    private nonisolated let deviceAccount: String
+    private var bindingAccount: String { profile + "sync-binding" }
+    private func refreshIndex(with payload: VaultPayload) {
+        if systemFill { AutofillIndex.refresh(with: payload) }
+    }
     private let reachability = NWPathMonitor()
     static let sync: VaultSync = {
         let value = Bundle.main.object(forInfoDictionaryKey: "VaultSyncBaseURL") as? String
@@ -55,9 +81,27 @@ final class VaultState {
         let baseURL = configured.flatMap { $0.scheme == "https" && $0.host != nil ? $0 : nil }
         return VaultSync(baseURL: baseURL ?? VaultSync.productionURL)
     }()
-    private static let bindingAccount = "sync-binding"
 
-    init() {
+    init(profile: String = "") {
+        self.profile = profile
+        deviceAccount = profile + VaultKeychain.biometricAccount
+        if profile.isEmpty {
+            disk = try? (AppVariant.supportsSystemAutofill ? VaultDisk() : VaultDisk.appPrivate())
+        } else if let id = UUID(uuidString: profile) {
+            disk = try? VaultDisk.appPrivate(profile: id)
+        } else { disk = nil }
+        self.syncPending = UserDefaults.standard.bool(forKey: profile + "vaultSyncPending")
+        self.lastSync = UserDefaults.standard.object(forKey: profile + "vaultLastSync") as? Date
+        self.shortKeyRetryAfter = UserDefaults.standard.object(forKey: profile + "shortKeyRetryAfter") as? Date
+        self.failedShortKeys = UserDefaults.standard.integer(forKey: profile + "failedShortKeys")
+        self.objectProfiles = UserDefaults.standard.stringArray(forKey: profile + "objectBackupProfiles") ?? []
+        self.activeObjectProfile = UserDefaults.standard.string(forKey: profile + "activeObjectBackupProfile") ?? ""
+        self.importedIDs = Set(
+            (UserDefaults.standard.stringArray(forKey: profile + "latestCSVImport") ?? []).compactMap(UUID.init(uuidString:))
+        )
+        self.recent = (UserDefaults.standard.stringArray(forKey: profile + "recentVaultItems") ?? [])
+            .compactMap(UUID.init(uuidString:))
+        self.restoreRequiresManualSync = UserDefaults.standard.bool(forKey: profile + "restoreRequiresManualSync")
         refresh()
         reachability.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
@@ -76,7 +120,11 @@ final class VaultState {
         Array(Set((opened?.payload.spaces ?? []) + items.map(\.space))).sorted()
     }
     var currentItems: [VaultItem] { items.filter { space == nil || $0.space == space } }
-    var recentItems: [VaultItem] { recent.compactMap { id in currentItems.first { $0.id == id } } }
+    var recentItems: [VaultItem] {
+        let ids = Set(recent)
+        let lookup = Dictionary(uniqueKeysWithValues: currentItems.filter { ids.contains($0.id) }.map { ($0.id, $0) })
+        return recent.compactMap { lookup[$0] }
+    }
     var keyID: String? { opened?.key.id }
     var syncSummary: String {
         if binding == nil { return "设置云同步" }
@@ -98,7 +146,7 @@ final class VaultState {
     func refresh() {
         exists = disk?.exists ?? false
         do {
-            let data = try VaultKeychain.read(account: Self.bindingAccount)
+            let data = try VaultKeychain.read(account: bindingAccount)
             binding = try data.map { try JSONDecoder().decode(SyncBinding.self, from: $0) }
         } catch { /* Keep the in-memory binding while the device is locked. */ }
     }
@@ -107,7 +155,7 @@ final class VaultState {
         recent.removeAll { $0 == id }
         recent.insert(id, at: 0)
         if recent.count > 30 { recent.removeLast() }
-        UserDefaults.standard.set(recent.map(\.uuidString), forKey: "recentVaultItems")
+        UserDefaults.standard.set(recent.map(\.uuidString), forKey: profile + "recentVaultItems")
     }
 
     func setForeground(_ value: Bool) {
@@ -142,18 +190,18 @@ final class VaultState {
                 result = try await Task.detached(priority: .userInitiated) { try disk.unlock(shortKey: shortKey) }.value
             } catch VaultError.wrongKey {
                 failedShortKeys = min(10, failedShortKeys + 1)
-                UserDefaults.standard.set(failedShortKeys, forKey: "failedShortKeys")
+                UserDefaults.standard.set(failedShortKeys, forKey: profile + "failedShortKeys")
                 if failedShortKeys >= 3 {
                     let delay = min(300, 5 * (1 << (failedShortKeys - 3)))
                     shortKeyRetryAfter = Date.now.addingTimeInterval(Double(delay))
-                    UserDefaults.standard.set(shortKeyRetryAfter, forKey: "shortKeyRetryAfter")
+                    UserDefaults.standard.set(shortKeyRetryAfter, forKey: profile + "shortKeyRetryAfter")
                 }
                 throw VaultError.wrongKey
             }
             guard generation == lockGeneration else { return }
             clearShortKeyRetry()
             opened = result
-            AutofillIndex.refresh(with: result.payload)
+            refreshIndex(with: result.payload)
             if deviceKeyNeedsRepair { await repairDeviceKey(result.key) }
         }
         didUnlock()
@@ -163,8 +211,8 @@ final class VaultState {
         guard failedShortKeys != 0 || shortKeyRetryAfter != nil else { return }
         failedShortKeys = 0
         shortKeyRetryAfter = nil
-        UserDefaults.standard.removeObject(forKey: "failedShortKeys")
-        UserDefaults.standard.removeObject(forKey: "shortKeyRetryAfter")
+        UserDefaults.standard.removeObject(forKey: profile + "failedShortKeys")
+        UserDefaults.standard.removeObject(forKey: profile + "shortKeyRetryAfter")
     }
 
     func initialize(shortKey: String, restored: OpenVault? = nil, cloud: SyncBinding? = nil,
@@ -174,9 +222,9 @@ final class VaultState {
             guard !disk.exists else { throw VaultError.alreadyExists }
             try Task.checkCancellation()
             if let cloud {
-                try VaultKeychain.write(JSONEncoder().encode(cloud), account: Self.bindingAccount)
+                try VaultKeychain.write(JSONEncoder().encode(cloud), account: bindingAccount)
             } else if binding != nil {
-                try VaultKeychain.delete(account: Self.bindingAccount)
+                try VaultKeychain.delete(account: bindingAccount)
                 binding = nil
                 syncStatusText = ""
             }
@@ -186,7 +234,7 @@ final class VaultState {
                     try disk.create(shortKey: shortKey, key: restored?.key, payload: restored?.payload ?? .init())
                 }.value
             } catch {
-                if cloud != nil { try? VaultKeychain.delete(account: Self.bindingAccount) }
+                if cloud != nil { try? VaultKeychain.delete(account: bindingAccount) }
                 throw error
             }
             if let cloud {
@@ -200,7 +248,7 @@ final class VaultState {
             // Subsequent edits or a manual sync use the newly persisted binding.
             if generation == lockGeneration {
                 opened = result
-                AutofillIndex.refresh(with: result.payload)
+                refreshIndex(with: result.payload)
                 if restored == nil { pendingKeyExport = try result.key.export() }
             }
             exists = disk.exists
@@ -218,7 +266,7 @@ final class VaultState {
             guard generation == lockGeneration else { return }
             clearShortKeyRetry()
             opened = restored
-            AutofillIndex.refresh(with: restored.payload)
+            refreshIndex(with: restored.payload)
             if deviceKeyNeedsRepair { await repairDeviceKey(restored.key) }
         }
         didUnlock()
@@ -227,17 +275,17 @@ final class VaultState {
     func deviceUnlock() async {
         guard let disk, foreground, opened == nil else { return }
         await perform { generation in
-            let shared = AppVariant.supportsSystemAutofill
+            let shared = systemFill
             deviceUnlockIssue = nil
-            canRetryDeviceUnlock = (try? VaultKeychain.isDeviceUnlockEnabled(shared: shared)) == true
+            canRetryDeviceUnlock = (try? VaultKeychain.isDeviceUnlockEnabled(shared: shared, account: deviceAccount)) == true
             authenticatingDevice = true
             defer { authenticatingDevice = false }
             async let prepared = Task.detached(priority: .userInitiated) {
                 try? disk.prepareKeyUnlock()
             }.value
             do {
-                let key = try await Task.detached(priority: .userInitiated) {
-                    try VaultKeychain.biometricDeviceKey(shared: shared)
+                let key = try await Task.detached(priority: .userInitiated) { [deviceAccount] in
+                    try VaultKeychain.biometricDeviceKey(shared: shared, account: deviceAccount)
                 }.value
                 guard lockGeneration == generation else { return }
                 do {
@@ -250,7 +298,7 @@ final class VaultState {
                     opened = result
                     deviceKeyNeedsRepair = false
                     clearShortKeyRetry()
-                    AutofillIndex.refresh(with: result.payload)
+                    refreshIndex(with: result.payload)
                 } catch VaultError.wrongKey {
                     guard lockGeneration == generation else { return }
                     deviceKeyNeedsRepair = true
@@ -281,23 +329,23 @@ final class VaultState {
 
     private func repairDeviceKey(_ key: VaultKey) async {
         deviceKeyNeedsRepair = true
-        let shared = AppVariant.supportsSystemAutofill
+        let shared = systemFill
         do {
-            try await Task.detached(priority: .userInitiated) {
-                try VaultKeychain.enableDeviceKey(key, shared: shared)
+            try await Task.detached(priority: .userInitiated) { [deviceAccount] in
+                try VaultKeychain.enableDeviceKey(key, shared: shared, account: deviceAccount)
             }.value
             deviceKeyNeedsRepair = false
             deviceUnlockEnabled = true
             deviceUnlockIssue = nil
         } catch {
-            deviceUnlockEnabled = try? VaultKeychain.isDeviceUnlockEnabled(shared: shared)
+            deviceUnlockEnabled = try? VaultKeychain.isDeviceUnlockEnabled(shared: shared, account: deviceAccount)
             if opened != nil { message = "Face ID 密钥更新失败：\(error.localizedDescription)" }
         }
     }
 
     func refreshDeviceUnlockStatus() {
         do {
-            deviceUnlockEnabled = try VaultKeychain.isDeviceUnlockEnabled(shared: AppVariant.supportsSystemAutofill)
+            deviceUnlockEnabled = try VaultKeychain.isDeviceUnlockEnabled(shared: systemFill, account: deviceAccount)
         } catch {
             deviceUnlockEnabled = nil
             message = error.localizedDescription
@@ -307,11 +355,12 @@ final class VaultState {
     func setDeviceUnlockEnabled(_ enabled: Bool) async {
         guard let key = opened?.key, deviceUnlockEnabled != enabled else { return }
         await perform { generation in
-            try await Task.detached {
+            let shared = systemFill
+            try await Task.detached { [deviceAccount] in
                 if enabled {
-                    try VaultKeychain.enableDeviceKey(key, shared: AppVariant.supportsSystemAutofill)
+                    try VaultKeychain.enableDeviceKey(key, shared: shared, account: deviceAccount)
                 } else {
-                    try VaultKeychain.delete(account: VaultKeychain.biometricAccount, shared: AppVariant.supportsSystemAutofill)
+                    try VaultKeychain.delete(account: deviceAccount, shared: shared)
                 }
             }.value
             deviceKeyNeedsRepair = false
@@ -329,6 +378,7 @@ final class VaultState {
             var item = item
             item.updatedAt = VaultPayload.timestamp()
             if let index = payload.entries.firstIndex(where: { $0.id == item.id }) {
+                item.recordChanges(from: payload.entries[index])
                 payload.entries[index] = item
             } else {
                 payload.entries.append(item)
@@ -392,13 +442,13 @@ final class VaultState {
     func importCSV(_ items: [VaultItem]) throws {
         try change { $0.entries.append(contentsOf: items) }
         importedIDs = Set(items.map(\.id))
-        UserDefaults.standard.set(importedIDs.map(\.uuidString), forKey: "latestCSVImport")
+        UserDefaults.standard.set(importedIDs.map(\.uuidString), forKey: profile + "latestCSVImport")
     }
 
     func undoCSVImport() throws {
         try remove(importedIDs)
         importedIDs = []
-        UserDefaults.standard.removeObject(forKey: "latestCSVImport")
+        UserDefaults.standard.removeObject(forKey: profile + "latestCSVImport")
     }
 
     func change(recentlyDeleted: [VaultItem]? = nil, _ mutation: (inout VaultPayload) -> Void) throws {
@@ -407,14 +457,26 @@ final class VaultState {
         if binding != nil { setSyncPending(true) }
         try disk.save(vault, recentlyDeleted: recentlyDeleted)
         opened = vault
-        AutofillIndex.refresh(with: vault.payload)
+        refreshIndex(with: vault.payload)
         scheduleObjectBackup(vault)
         scheduleSync()
     }
 
     func didUnlock() {
         guard opened != nil, !busy else { return }
-        if AppVariant.supportsSystemAutofill, let pending = try? FillAssociationQueue.pending(), !pending.isEmpty {
+        if systemFill, let opened {
+            do {
+                let pending = try PasskeyInbox.pending(key: opened.key)
+                if !pending.isEmpty {
+                    try change { payload in
+                        let ids = Set(payload.entries.map(\.id))
+                        payload.entries += pending.map(\.1).filter { !ids.contains($0.id) }
+                    }
+                    for (url, _) in pending { try? FileManager.default.removeItem(at: url) }
+                }
+            } catch { message = "通行密钥尚未合并，请保留当前保险库并重试。\(error.localizedDescription)" }
+        }
+        if systemFill, let pending = try? FillAssociationQueue.pending(), !pending.isEmpty {
             do {
                 try change { payload in
                     for (_, association) in pending {
@@ -502,7 +564,7 @@ final class VaultState {
     func bind(email: String, password: String, code: String, name: String) async {
         await perform { generation in
             let bound = try await Self.sync.bind(email: email, password: password, code: code, name: name)
-            try VaultKeychain.write(JSONEncoder().encode(bound), account: Self.bindingAccount)
+            try VaultKeychain.write(JSONEncoder().encode(bound), account: bindingAccount)
             binding = bound
             guard generation == lockGeneration else { return }
             try await sync(generation: generation)
@@ -517,12 +579,12 @@ final class VaultState {
         guard let binding else { return }
         await perform { _ in
             try await Self.sync.unbind(token: binding.deviceToken)
-            try VaultKeychain.delete(account: Self.bindingAccount)
+            try VaultKeychain.delete(account: bindingAccount)
             self.binding = nil
             setRestoreSyncPause(false)
             setSyncPending(false)
             lastSync = nil
-            UserDefaults.standard.removeObject(forKey: "vaultLastSync")
+            UserDefaults.standard.removeObject(forKey: profile + "vaultLastSync")
             syncStatusText = ""
         }
     }
@@ -561,7 +623,7 @@ final class VaultState {
             opened = vault
             self.recovery = nil
             completedRecovery += 1
-            AutofillIndex.refresh(with: merged)
+            refreshIndex(with: merged)
             try await sync(generation: generation)
         }
     }
@@ -588,13 +650,13 @@ final class VaultState {
                 setRestoreSyncPause(true)
                 syncStatusText = "已恢复本机备份。请在确认内容后手动同步。"
             }
-            AutofillIndex.refresh(with: restored.payload)
+            refreshIndex(with: restored.payload)
         }
     }
 
     private func shouldKeepDeviceUnlock() -> Bool {
         if deviceKeyNeedsRepair { return true }
-        return (try? VaultKeychain.isDeviceUnlockEnabled(shared: AppVariant.supportsSystemAutofill)) ?? false
+        return (try? VaultKeychain.isDeviceUnlockEnabled(shared: systemFill, account: deviceAccount)) ?? false
     }
 
     func saveObjectConfig(_ configuration: ObjectBackupConfiguration) throws {
@@ -608,7 +670,7 @@ final class VaultState {
     }
 
     private var objectConfigAccount: String {
-        activeObjectProfile.isEmpty ? Self.objectConfigAccount : Self.objectConfigAccount + "." + activeObjectProfile
+        activeObjectProfile.isEmpty ? profile + Self.objectConfigAccount : profile + Self.objectConfigAccount + "." + activeObjectProfile
     }
 
     func selectObjectProfile(_ name: String) {
@@ -619,7 +681,7 @@ final class VaultState {
             objectStatus = ""
         }
         activeObjectProfile = name
-        UserDefaults.standard.set(name, forKey: "activeObjectBackupProfile")
+        UserDefaults.standard.set(name, forKey: profile + "activeObjectBackupProfile")
     }
 
     func addObjectProfile(_ proposedName: String) {
@@ -628,7 +690,7 @@ final class VaultState {
         if !objectProfiles.contains(name) {
             objectProfiles.append(name)
             objectProfiles.sort()
-            UserDefaults.standard.set(objectProfiles, forKey: "objectBackupProfiles")
+            UserDefaults.standard.set(objectProfiles, forKey: profile + "objectBackupProfiles")
         }
         selectObjectProfile(name)
     }
@@ -666,8 +728,8 @@ final class VaultState {
             setRestoreSyncPause(false)
             setSyncPending(false)
             lastSync = .now
-            UserDefaults.standard.set(lastSync, forKey: "vaultLastSync")
-            AutofillIndex.refresh(with: result.payload)
+            UserDefaults.standard.set(lastSync, forKey: profile + "vaultLastSync")
+            refreshIndex(with: result.payload)
             syncStatusText = "已同步 · \(Date.now.formatted(date: .omitted, time: .shortened))"
         } catch {
             syncStatusText = "同步暂停 · \(error.localizedDescription)"
@@ -677,12 +739,12 @@ final class VaultState {
 
     private func setSyncPending(_ value: Bool) {
         syncPending = value
-        UserDefaults.standard.set(value, forKey: "vaultSyncPending")
+        UserDefaults.standard.set(value, forKey: profile + "vaultSyncPending")
     }
 
     private func setRestoreSyncPause(_ value: Bool) {
         restoreRequiresManualSync = value
-        UserDefaults.standard.set(value, forKey: "restoreRequiresManualSync")
+        UserDefaults.standard.set(value, forKey: profile + "restoreRequiresManualSync")
     }
 
     func perform(_ operation: (Int) async throws -> Void) async {

@@ -29,7 +29,14 @@ struct HomeView: View {
             } label: {
                 Label(vault.syncSummary, systemImage: "arrow.trianglehead.clockwise.icloud")
             }
-            if AppVariant.supportsSystemAutofill && !dismissedAutoFillGuide {
+            if vault.binding != nil, vault.syncPending || vault.syncStatusText.hasPrefix("同步暂停") {
+                if let last = vault.lastSync { LabeledContent("上次成功", value: last.formatted()) }
+                if vault.recovery == nil {
+                    Button("重试同步", systemImage: "arrow.clockwise") { Task { await vault.syncNow() } }
+                        .disabled(vault.busy)
+                }
+            }
+            if vault.systemFill && !dismissedAutoFillGuide {
                 Section {
                     NavigationLink("设置系统密码填充") { VaultSettingsView(vault: vault, lock: lock) }
                     Button("稍后设置") { dismissedAutoFillGuide = true }
@@ -54,7 +61,7 @@ struct HomeView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("首页")
+        .navigationTitle(vault.profile.isEmpty ? "首页" : vault.profileName)
         .sheet(item: $draft) { ItemEditorView(original: $0, isNew: true, vault: vault) }
         .navigationDestination(isPresented: $showsSettings) { VaultSettingsView(vault: vault, lock: lock) }
         .toolbar {
@@ -94,6 +101,21 @@ struct HomeView: View {
     private func itemLinks(_ items: [VaultItem]) -> some View {
         ForEach(items) { item in
             NavigationLink(value: item.id) { ItemRow(item: item) }
+                .contextMenu {
+                    ForEach(Array(item.accounts.enumerated()), id: \.element.id) { index, account in
+                        Section("账号 \(index + 1) · \(account.username)") {
+                            if !account.username.isEmpty {
+                                Button("复制用户名") { copySecret(account.username); vault.visit(item.id) }
+                            }
+                            if !account.password.isEmpty {
+                                Button("复制密码") { copySecret(account.password); vault.visit(item.id) }
+                            }
+                            if let secret = account.totpSecret, let otp = try? OTP(secret) {
+                                Button("复制验证码") { copyOTP(otp); vault.visit(item.id) }
+                            }
+                        }
+                    }
+                }
         }
     }
 }

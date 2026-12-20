@@ -5,6 +5,7 @@ struct ItemsView: View {
     let vault: VaultState
     @State private var kind: VaultKind?
     @Binding var favoritesOnly: Bool
+    @State private var passkeysOnly = false
     @State private var tag: String?
     @State private var draft: VaultItem?
     @State private var editMode = EditMode.inactive
@@ -17,8 +18,41 @@ struct ItemsView: View {
         var id: Self { self }
     }
 
-    private var alphabeticalSections: [(letter: String, items: [VaultItem])] {
-        let sorted = filteredItems.map { ($0, $0.alphabeticalName) }.sorted { lhs, rhs in
+    private struct SortRequest: Equatable {
+        let revision: Int
+        let space: String?
+        let kind: VaultKind?
+        let tag: String?
+        let favorites: Bool
+        let passkeys: Bool
+        let alphabetical: Bool
+    }
+    @State private var sections: [(letter: String, items: [VaultItem])] = []
+    @State private var sortedRequest: SortRequest?
+
+    private var sortRequest: SortRequest {
+        SortRequest(revision: vault.revision, space: vault.space, kind: kind, tag: tag,
+                    favorites: favoritesOnly, passkeys: passkeysOnly, alphabetical: sort == .name)
+    }
+
+    private func refreshSections() async {
+        let request = sortRequest
+        guard request.alphabetical, request != sortedRequest else { return }
+        let items = filteredItems
+        let work = Task.detached(priority: .userInitiated) { Self.group(items) }
+        let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        guard !Task.isCancelled, request == sortRequest else { return }
+        sections = result
+        sortedRequest = request
+    }
+
+    private nonisolated static func group(_ items: [VaultItem]) -> [(letter: String, items: [VaultItem])] {
+        var names: [(VaultItem, String)] = []
+        for item in items {
+            if Task.isCancelled { return [] }
+            names.append((item, item.alphabeticalName))
+        }
+        let sorted = names.sorted { lhs, rhs in
             let order = lhs.1.localizedStandardCompare(rhs.1)
             return order == .orderedSame ? lhs.0.id.uuidString < rhs.0.id.uuidString : order == .orderedAscending
         }
@@ -50,6 +84,7 @@ struct ItemsView: View {
     private var filteredItems: [VaultItem] {
         vault.currentItems.filter { item in
             (kind == nil || item.type == kind)
+                && (!passkeysOnly || item.passkey != nil)
                 && (!favoritesOnly || item.favorite)
                 && (tag.map { item.tags.contains($0) } ?? true)
         }
@@ -58,7 +93,7 @@ struct ItemsView: View {
     var body: some View {
         List(selection: editMode.isEditing ? $selection : nil) {
             if sort == .name {
-                ForEach(alphabeticalSections, id: \.letter) { section in
+                ForEach(sortedRequest == sortRequest ? sections : [], id: \.letter) { section in
                     Section(section.letter) {
                         ForEach(section.items, content: row)
                     }
@@ -68,14 +103,17 @@ struct ItemsView: View {
                 ForEach(timeSortedItems, content: row)
             }
         }
+        .task(id: sortRequest) { await refreshSections() }
         .listStyle(.plain)
         .overlay {
-            if filteredItems.isEmpty {
+            if sort == .name && sortedRequest != sortRequest { ProgressView() }
+            else if filteredItems.isEmpty {
                 ContentUnavailableView {
                     Label("没有符合条件的条目", systemImage: "line.3.horizontal.decrease")
                 } actions: {
                     Button("清除筛选") {
                         kind = nil
+                        passkeysOnly = false
                         favoritesOnly = false
                         tag = nil
                     }
@@ -133,6 +171,7 @@ struct ItemsView: View {
                             Text(tag).tag(Optional(tag))
                         }
                     }
+                    Toggle("仅通行密钥", isOn: $passkeysOnly)
                     Toggle("仅收藏", isOn: $favoritesOnly)
                     Picker("排序", selection: $sort) {
                         ForEach(ItemSort.allCases) { Text($0.rawValue).tag($0) }

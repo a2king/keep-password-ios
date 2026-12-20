@@ -1,0 +1,51 @@
+import XCTest
+
+final class KeepPasswordUITests: XCTestCase {
+    @MainActor func testCreateAndOpenLogin() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-isolatedUITest", "-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        func tap(_ label: String) {
+            let button = app.buttons[label].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10), label)
+            button.tap()
+        }
+        tap("创建空密码箱")
+        for id in ["setup-short-key", "setup-confirm-short-key"] {
+            let field = app.secureTextFields[id]
+            field.tap()
+            field.typeText("123456")
+        }
+        tap("创建密码箱")
+        tap("新建登录条目")
+        let name = app.textFields["entry-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.tap()
+        name.typeText("Synthetic")
+        let password = app.secureTextFields["entry-password"]
+        password.tap()
+        password.typeText("SampleOnly123")
+        tap("保存")
+        XCTAssertTrue(app.tabBars.buttons["条目"].waitForExistence(timeout: 8))
+        app.tabBars.buttons["条目"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Synthetic'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Synthetic"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["SampleOnly123"].exists)
+        tap("编辑")
+        let field = app.secureTextFields["entry-password"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("4")
+        tap("保存")
+        tap("密码历史（1）")
+        XCTAssertTrue(app.buttons["恢复此密码"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["SampleOnly123"].exists)
+        #else
+        throw XCTSkip("仅在隔离模拟器上运行")
+        #endif
+    }
+}

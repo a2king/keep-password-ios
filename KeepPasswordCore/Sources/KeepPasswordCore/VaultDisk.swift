@@ -55,10 +55,11 @@ public struct VaultDisk: Sendable {
         self.init(directory: directory)
     }
 
-    public static func appPrivate() throws -> Self {
+    public static func appPrivate(profile: UUID? = nil) throws -> Self {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: true)
         var directory = support.appending(path: "KeepPassword", directoryHint: .isDirectory)
+        if let profile { directory.append(path: profile.uuidString, directoryHint: .isDirectory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -167,6 +168,7 @@ public struct VaultDisk: Sendable {
 
     private func write(_ document: LocalVaultDocument, exclusive: Bool = false) throws {
         let bytes = try JSONEncoder().encode(document)
+        guard bytes.count <= 24 * 1024 * 1024 else { throw VaultError.tooLarge }
         if exclusive {
             // Link a complete temporary file into place without overwriting an existing vault.
             let temporary = file.deletingLastPathComponent().appending(path: UUID().uuidString)
@@ -348,8 +350,8 @@ public enum VaultKeychain {
 
     public static let biometricAccount = "vault-device-unlock"
 
-    public static func isDeviceUnlockEnabled(shared: Bool = true) throws -> Bool {
-        var item = try query(account: biometricAccount, shared: shared)
+    public static func isDeviceUnlockEnabled(shared: Bool = true, account: String = biometricAccount) throws -> Bool {
+        var item = try query(account: account, shared: shared)
         item[kSecReturnAttributes as String] = true
         item[kSecMatchLimit as String] = kSecMatchLimitOne
         let context = LAContext()
@@ -374,7 +376,7 @@ public enum VaultKeychain {
         return try VaultKey(bytes: bytes)
     }
 
-    public static func biometricDeviceKey(shared: Bool) throws -> VaultKey {
+    public static func biometricDeviceKey(shared: Bool, account: String = biometricAccount) throws -> VaultKey {
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else {
             throw DeviceUnlockError.authenticationFailed
@@ -383,13 +385,13 @@ public enum VaultKeychain {
         context.localizedFallbackTitle = ""
         context.localizedCancelTitle = "使用短密钥"
         // Let the protected Keychain read perform authentication and return the key in one operation.
-        guard let bytes = try read(account: biometricAccount, shared: shared, context: context) else {
+        guard let bytes = try read(account: account, shared: shared, context: context) else {
             throw DeviceUnlockError.notEnabled
         }
         return try VaultKey(bytes: bytes)
     }
 
-    public static func enableDeviceKey(_ key: VaultKey, shared: Bool = true) throws {
+    public static func enableDeviceKey(_ key: VaultKey, shared: Bool = true, account: String = biometricAccount) throws {
         #if os(iOS)
         let context = LAContext()
         var error: NSError?
@@ -400,7 +402,7 @@ public enum VaultKeychain {
             throw DeviceUnlockError.authenticationFailed
         }
         #endif
-        try write(key.bytes, account: biometricAccount, protected: true, shared: shared)
+        try write(key.bytes, account: account, protected: true, shared: shared)
     }
 
     private static func throwKeychainError(_ status: OSStatus, forDeviceUnlock: Bool) throws -> Never {

@@ -1,6 +1,7 @@
 import KeepPasswordCore
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct ItemDetailView: View {
     let item: VaultItem
@@ -13,7 +14,12 @@ struct ItemDetailView: View {
         List {
             Section {
                 ItemRow(item: item, showsSpace: true)
-                LabeledContent("类型", value: item.type.title)
+                LabeledContent("类型", value: item.passkey == nil ? item.type.title : "通行密钥")
+                if let key = item.passkey {
+                    LabeledContent("网站", value: key.rp)
+                    LabeledContent("账号", value: key.username)
+                    Text("删除前请确认网站还有其他登录方式。").font(.footnote)
+                }
                 LabeledContent("空间", value: item.space.isEmpty ? "未分类" : item.space)
                 if !item.url.isEmpty { FieldRow("网址", item.url) }
                 if !item.tags.isEmpty {
@@ -51,6 +57,11 @@ struct ItemDetailView: View {
                     }
                     if !account.username.isEmpty { FieldRow("用户名", account.username) }
                     if !account.password.isEmpty { FieldRow("密码", account.password, secret: true) }
+                    if let history = account.history, !history.isEmpty {
+                        NavigationLink("密码历史（\(history.count)）") {
+                            HistoryView(vault: vault, itemID: item.id, accountID: account.id)
+                        }
+                    }
                     if let keyID = account.sshKeyId { LabeledContent("SSH 密钥", value: keyName(keyID)) }
                     if let note = account.note, !note.isEmpty { FieldRow("账号备注", note) }
                     if let secret = account.totpSecret, let otp = try? OTP(secret) { OTPRow(otp: otp) }
@@ -74,6 +85,7 @@ struct ItemDetailView: View {
                 }
             }
 
+            AttachmentSection(vault: vault, item: item)
             if !item.note.isEmpty { Section("备注") { FieldRow("备注", item.note) } }
             Section { Button("删除条目", role: .destructive) { deleting = true }.disabled(vault.busy) }
         }
@@ -87,7 +99,7 @@ struct ItemDetailView: View {
                 }
                 .disabled(vault.busy)
             }
-            ToolbarItem(placement: .topBarTrailing) { Button("编辑") { editing = true }.disabled(vault.busy) }
+            if item.passkey == nil { ToolbarItem(placement: .topBarTrailing) { Button("编辑") { editing = true }.disabled(vault.busy) } }
         }
         .sheet(isPresented: $editing) { ItemEditorView(original: item, isNew: false, vault: vault) }
         .confirmationDialog("删除这条记录？", isPresented: $deleting, titleVisibility: .visible) {
@@ -219,5 +231,101 @@ struct OTPRow: View {
                 .labelStyle(.iconOnly)
             }
         }
+    }
+}
+
+private struct HistoryView: View {
+    let vault: VaultState
+    let itemID: UUID
+    let accountID: UUID
+    @State private var restore: PasswordRevision?
+    @State private var clearing = false
+
+    var body: some View {
+        List {
+            let history = vault.items.first { $0.id == itemID }?.accounts.first { $0.id == accountID }?.history ?? []
+            if history.isEmpty { Text("暂无历史密码") }
+            ForEach(history) { revision in
+                Section {
+                    FieldRow(revision.replacedAt, revision.password, secret: true)
+                    Button("恢复此密码") { restore = revision }
+                }
+            }
+            if !history.isEmpty { Button("清空历史", role: .destructive) { clearing = true } }
+        }
+        .disabled(vault.busy)
+        .navigationTitle("密码历史")
+        .confirmationDialog("清空这个账号的密码历史？", isPresented: $clearing, titleVisibility: .visible) {
+            Button("清空", role: .destructive) { update(nil) }
+        }
+        .alert("将此密码设为当前密码？", isPresented: Binding(
+            get: { restore != nil }, set: { if !$0 { restore = nil } }
+        ), presenting: restore) { revision in
+            Button("恢复") { update(revision) }
+            Button("取消", role: .cancel) {}
+        } message: { _ in Text("只修改保险库，网站密码不会改变。") }
+    }
+
+    private func update(_ revision: PasswordRevision?) {
+        guard var item = vault.items.first(where: { $0.id == itemID }),
+              let i = item.accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        if let revision {
+            guard item.accounts[i].history?.contains(revision) == true else { return }
+            item.accounts[i].password = revision.password
+        } else { item.accounts[i].history = [] }
+        do { try vault.save(item) } catch { vault.message = error.localizedDescription }
+    }
+}
+
+private struct AttachmentSection: View {
+    let vault: VaultState
+    let item: VaultItem
+    @State private var importing = false
+    @State private var exporting = false
+    @State private var selected: VaultAttachment?
+    @State private var confirming = false
+
+    var body: some View {
+        Section("加密附件") {
+            ForEach(item.attachments ?? []) { file in
+                Button {
+                    selected = file
+                    confirming = true
+                } label: {
+                    LabeledContent(file.name, value: ByteCountFormatter.string(fromByteCount: Int64(file.bytes.count), countStyle: .file))
+                }
+            }
+            Button("添加附件（每个最多 1 MiB）", systemImage: "paperclip") { importing = true }
+        }
+        .disabled(vault.busy)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+            do {
+                let url = try result.get()
+                let file = try VaultAttachment(name: url.lastPathComponent,
+                                               bytes: VaultFile.read(url, limit: VaultAttachment.limit))
+                try change { $0.append(file) }
+            } catch { vault.message = error.localizedDescription }
+        }
+        .confirmationDialog("导出的文件将不再受保险库加密保护。", isPresented: $confirming,
+                            titleVisibility: .visible, presenting: selected) { file in
+            Button("导出明文副本") { exporting = true }
+            Button("从条目删除附件", role: .destructive) {
+                do { try change { $0.removeAll { $0.id == file.id } }; selected = nil }
+                catch { vault.message = error.localizedDescription }
+            }
+        }
+        .fileExporter(isPresented: $exporting, document: VaultFile(bytes: selected?.bytes ?? Data()),
+                      contentType: .data, defaultFilename: selected?.name) { result in
+            selected = nil
+            if case .failure(let error) = result { vault.message = error.localizedDescription }
+        }
+    }
+
+    private func change(_ operation: (inout [VaultAttachment]) -> Void) throws {
+        guard var current = vault.items.first(where: { $0.id == item.id }) else { throw VaultError.noVault }
+        var files = current.attachments ?? []
+        operation(&files)
+        current.attachments = files
+        try vault.save(current)
     }
 }

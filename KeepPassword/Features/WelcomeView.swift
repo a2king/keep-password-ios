@@ -20,6 +20,11 @@ struct WelcomeView: View {
                         Label("从 S3 存储恢复", systemImage: "externaldrive.badge.icloud")
                     }
                     NavigationLink {
+                        LocalBackupMigration(vault: vault)
+                    } label: {
+                        Label("从本地加密备份迁入", systemImage: "folder.badge.plus")
+                    }
+                    NavigationLink {
                         SetupShortKeyView(vault: vault)
                     } label: {
                         Label("创建空密码箱", systemImage: "lock.shield")
@@ -222,5 +227,54 @@ private enum OnboardingError: LocalizedError {
 
     var errorDescription: String? {
         "这个账号的云存储没有可恢复的密码箱。"
+    }
+}
+
+private struct LocalBackupMigration: View {
+    let vault: VaultState
+    @State private var archive: Data?
+    @State private var keyFile: Data?
+    @State private var selectingKey = false
+    @State private var importing = false
+    @State private var prepared: PreparedRestore?
+    @State private var error = ""
+
+    var body: some View {
+        Form {
+            Section {
+                Button(archive == nil ? "选择 .kpbackup" : "重新选择备份") {
+                    selectingKey = false
+                    importing = true
+                }
+                Button(keyFile == nil ? "选择 .kpkey" : "重新选择密钥") {
+                    selectingKey = true
+                    importing = true
+                }
+                Button("验证备份") {
+                    guard let archive, let keyFile else { return }
+                    do {
+                        let key = try VaultKey(file: keyFile)
+                        let payload = try VaultArchive(file: archive).open(key: key)
+                        prepared = PreparedRestore(contents: OpenVault(key: key, payload: payload))
+                        error = ""
+                    } catch { self.error = error.localizedDescription }
+                }.disabled(archive == nil || keyFile == nil)
+            } footer: { Text("迁入时保留原数据密钥，不会修改源库或自动绑定同步账号。请另设本机短密钥。") }
+            if !error.isEmpty { Text(error).foregroundStyle(.red) }
+            if let prepared {
+                LabeledContent("有效条目", value: String(prepared.contents.payload.entries.filter { $0.deletedAt == nil }.count))
+                NavigationLink("设置本机短密钥") { SetupShortKeyView(vault: vault, prepared: prepared) }
+            }
+        }
+        .navigationTitle("迁入加密备份")
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+            prepared = nil
+            error = ""
+            if selectingKey { keyFile = nil } else { archive = nil }
+            do {
+                let bytes = try VaultFile.read(result.get(), limit: selectingKey ? 4096 : 24 * 1024 * 1024)
+                if selectingKey { keyFile = bytes } else { archive = bytes }
+            } catch { self.error = error.localizedDescription }
+        }
     }
 }

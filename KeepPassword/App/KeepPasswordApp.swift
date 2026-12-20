@@ -18,7 +18,11 @@ private struct VaultRootView: View {
     @Environment(\.isSceneCaptured) private var captured
     @AppStorage("lockDelay") private var lockDelay = 0
     @AppStorage("idleLockDelay") private var idleLockDelay = 0
+    #if DEBUG && targetEnvironment(simulator) && PERSONAL_TEAM_BUILD
+    @State private var vault = VaultState(profile: ProcessInfo.processInfo.arguments.contains("-isolatedUITest") ? UUID().uuidString : "")
+    #else
     @State private var vault = VaultState()
+    #endif
     @State private var backgroundAt: Date?
     @State private var unlockSession = 0
     @State private var export = false
@@ -37,6 +41,20 @@ private struct VaultRootView: View {
             } else {
                 WelcomeView(vault: vault)
             }
+        }
+        .id(vault.profile)
+        .safeAreaInset(edge: .top) {
+            if vault.opened == nil && !VaultState.profiles.isEmpty {
+                VaultSwitcher(vault: vault)
+            }
+        }
+        .onChange(of: vault.switchTo) { _, next in
+            guard let next, !vault.busy, next != vault.profile else { return }
+            vault.setForeground(false)
+            vault.lock()
+            idleLocked = false
+            unlockSession += 1
+            vault = VaultState(profile: next)
         }
         .background(WindowPrivacyShield(active: shielded) {
             if idleLockDelay > 0 { lastInteraction = .now }
@@ -81,7 +99,15 @@ private struct VaultRootView: View {
         .onChange(of: vault.opened != nil) { _, opened in
             if opened { idleLocked = false; lastInteraction = .now }
         }
-        .onChange(of: vault.pendingKeyExport) { _, value in export = value != nil }
+        .onChange(of: vault.pendingKeyExport) { _, value in
+            #if DEBUG && targetEnvironment(simulator) && PERSONAL_TEAM_BUILD
+            if ProcessInfo.processInfo.arguments.contains("-isolatedUITest") {
+                vault.pendingKeyExport = nil
+                return
+            }
+            #endif
+            export = value != nil
+        }
         .fileExporter(isPresented: $export, document: VaultFile(bytes: vault.pendingKeyExport ?? Data()),
                       contentType: .kpKey, defaultFilename: "KeepPassword-\(vault.keyID ?? "Key")") { result in
             vault.pendingKeyExport = nil

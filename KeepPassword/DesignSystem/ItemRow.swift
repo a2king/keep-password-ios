@@ -9,6 +9,7 @@ struct ItemRow: View {
         Label {
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name)
+                if item.passkey != nil { Text("通行密钥").font(.caption).foregroundStyle(.secondary) }
                 Text(showsSpace ? "\(item.type.title) · \(item.space)" : item.summary)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -40,7 +41,8 @@ struct ItemGlyph: View {
 
     var body: some View {
         Group {
-            if let service { Text(service.0).font(.caption.weight(.bold)).foregroundStyle(service.1) }
+            if item.passkey != nil { Image(systemName: "person.badge.key.fill").foregroundStyle(.tint) }
+            else if let service { Text(service.0).font(.caption.weight(.bold)).foregroundStyle(service.1) }
             else { Image(systemName: item.type.symbol).font(.subheadline.weight(.semibold)).foregroundStyle(.tint) }
         }
         .frame(width: 34, height: 34)

@@ -96,7 +96,7 @@ struct TransferView: View {
                 Task { await exportCSV(shortKey: secret) }
             }
             Button("取消", role: .cancel) { shortKey = "" }
-        } message: { Text("CSV 含明文账号、密码和验证码密钥。") }
+        } message: { Text("CSV 含明文账号、密码和验证码密钥，不含历史、附件和通行密钥。完整迁移请使用加密备份。") }
         .confirmationDialog("用该备份替换当前保险库？", isPresented: $restoreConfirmation, titleVisibility: .visible) {
             Button("验证并还原", role: .destructive) {
                 guard let file, let restorePreview else { return }
