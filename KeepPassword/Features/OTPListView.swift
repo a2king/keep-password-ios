@@ -34,7 +34,7 @@ struct OTPListView: View {
         .navigationTitle("验证码")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { SpacePicker(vault: vault) }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Button(pinnedOnly ? "显示全部" : "仅看置顶", systemImage: pinnedOnly ? "pin.fill" : "pin") {
                     pinnedOnly.toggle()
                 }

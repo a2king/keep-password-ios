@@ -91,7 +91,12 @@ public struct VaultDisk: Sendable {
 
     public func prepareKeyUnlock() throws -> @Sendable (VaultKey) throws -> OpenVault {
         let document = try read()
-        return { key in try open(document, key: key) }
+        let expectedID = document.keyId
+        let openPayload = try document.backup.prepareOpen()
+        return { key in
+            guard key.id == expectedID else { throw VaultError.wrongKey }
+            return try OpenVault(key: key, payload: openPayload(key))
+        }
     }
 
     public func save(_ session: OpenVault, recentlyDeleted: [VaultItem]? = nil) throws {
@@ -246,10 +251,17 @@ public struct VaultArchive: Codable, Sendable {
         self.passwordWrap = passwordWrap
     }
 
+    fileprivate func prepareOpen() throws -> @Sendable (VaultKey) throws -> VaultPayload {
+        let box = try cipher.preparedBox()
+        let aad = "keep-password/payload/v\(version)|\(account)"
+        return { key in
+            let data = try VaultCipher.open(box, using: SymmetricKey(data: key.bytes), aad: aad)
+            return try JSONDecoder().decode(VaultPayload.self, from: data)
+        }
+    }
+
     public func open(key: VaultKey) throws -> VaultPayload {
-        let data = try cipher.open(using: SymmetricKey(data: key.bytes),
-                                   aad: "keep-password/payload/v\(version)|\(account)")
-        return try JSONDecoder().decode(VaultPayload.self, from: data)
+        try prepareOpen()(key)
     }
 
     public var isLegacyPasswordWrapped: Bool { version == 2 && kdf != nil && passwordWrap != nil }
@@ -376,15 +388,31 @@ public enum VaultKeychain {
         return try VaultKey(bytes: bytes)
     }
 
-    public static func biometricDeviceKey(shared: Bool, account: String = biometricAccount) throws -> VaultKey {
-        let context = LAContext()
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else {
-            throw DeviceUnlockError.authenticationFailed
+    public static func biometricDeviceKey(shared: Bool, account: String = biometricAccount) async throws -> VaultKey {
+        // Avoid prompting for a vault whose device key was never enrolled.
+        guard try isDeviceUnlockEnabled(shared: shared, account: account) else {
+            throw DeviceUnlockError.notEnabled
         }
-        context.localizedReason = "解锁 Keep Password 保险库"
+        let context = LAContext()
+        defer { context.invalidate() }
         context.localizedFallbackTitle = ""
         context.localizedCancelTitle = "使用短密钥"
-        // Let the protected Keychain read perform authentication and return the key in one operation.
+        do {
+            guard try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                                                   localizedReason: "解锁密码箱") else {
+                throw DeviceUnlockError.authenticationFailed
+            }
+        } catch let error as LAError {
+            switch error.code {
+            case .userCancel, .userFallback, .appCancel, .systemCancel:
+                throw DeviceUnlockError.cancelled
+            default:
+                throw DeviceUnlockError.authenticationFailed
+            }
+        }
+        // Use this one successful evaluation for the protected read. Never present a second sheet.
+        try Task.checkCancellation()
+        context.interactionNotAllowed = true
         guard let bytes = try read(account: account, shared: shared, context: context) else {
             throw DeviceUnlockError.notEnabled
         }

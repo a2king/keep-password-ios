@@ -510,6 +510,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1.0;
+				OTHER_LDFLAGS = ("$(inherited)", "-Wl,-needed_framework,LocalAuthenticationEmbeddedUI");
 				PRODUCT_BUNDLE_IDENTIFIER = "work.keeppassword.ios.personal$(KP_TEST_SUFFIX)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) PERSONAL_TEAM_BUILD";
@@ -535,6 +536,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1.0;
+				OTHER_LDFLAGS = ("$(inherited)", "-Wl,-needed_framework,LocalAuthenticationEmbeddedUI");
 				PRODUCT_BUNDLE_IDENTIFIER = com.keeppassword.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -581,6 +583,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1.0;
+				OTHER_LDFLAGS = ("$(inherited)", "-Wl,-needed_framework,LocalAuthenticationEmbeddedUI");
 				PRODUCT_BUNDLE_IDENTIFIER = "work.keeppassword.ios.personal$(KP_TEST_SUFFIX)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) PERSONAL_TEAM_BUILD";
@@ -623,6 +626,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1.0;
+				OTHER_LDFLAGS = ("$(inherited)", "-Wl,-needed_framework,LocalAuthenticationEmbeddedUI");
 				PRODUCT_BUNDLE_IDENTIFIER = com.keeppassword.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

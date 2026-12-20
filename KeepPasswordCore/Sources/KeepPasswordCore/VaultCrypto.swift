@@ -114,10 +114,17 @@ struct VaultCipher: Codable, Sendable {
         return Self(nonce: Data(box.nonce), tag: box.tag, ciphertext: box.ciphertext)
     }
 
-    func open(using key: SymmetricKey, aad: String) throws -> Data {
+    func preparedBox() throws -> AES.GCM.SealedBox {
         guard algorithm == "aes-256-gcm", nonce.count == 12, tag.count == 16,
               (1...Self.limit).contains(ciphertext.count) else { throw VaultError.invalidData }
-        let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: nonce), ciphertext: ciphertext, tag: tag)
+        return try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: nonce), ciphertext: ciphertext, tag: tag)
+    }
+
+    func open(using key: SymmetricKey, aad: String) throws -> Data {
+        try Self.open(preparedBox(), using: key, aad: aad)
+    }
+
+    static func open(_ box: AES.GCM.SealedBox, using key: SymmetricKey, aad: String) throws -> Data {
         do {
             return try AES.GCM.open(box, using: key, authenticating: Data(aad.utf8))
         } catch {

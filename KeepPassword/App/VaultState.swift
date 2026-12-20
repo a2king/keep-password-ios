@@ -2,6 +2,10 @@ import Foundation
 import KeepPasswordCore
 import Network
 import Observation
+import OSLog
+import LocalAuthentication
+import LocalAuthenticationEmbeddedUI
+import UIKit
 
 enum AppVariant {
     #if PERSONAL_TEAM_BUILD
@@ -15,14 +19,14 @@ enum AppVariant {
 final class VaultState {
     private(set) var revision = 0
     private(set) var opened: OpenVault? {
-        didSet { revision &+= 1 }
+        didSet { revision &+= 1; cachedHome = nil }
     }
     private(set) var exists = false
     private(set) var busy = false
     private(set) var deviceUnlockEnabled: Bool?
     private(set) var deviceUnlockIssue: String?
     private(set) var foreground = true
-    var space: String?
+    var space: String? { didSet { cachedHome = nil } }
     var message: String?
     var pendingKeyExport: Data?
     private(set) var binding: SyncBinding?
@@ -39,11 +43,86 @@ final class VaultState {
     private(set) var activeObjectProfile: String
     private var objectTask: Task<Void, Never>?
     private var pendingBackup: OpenVault?
-    private var authenticatingDevice = false
+    private(set) var authenticatingDevice = false
     private var deviceKeyNeedsRepair = false
     private(set) var importedIDs: Set<UUID>
     private static let objectConfigAccount = "object-backup-config"
-    private var recent: [UUID]
+    private var recent: [UUID] { didSet { cachedHome = nil } }
+    @ObservationIgnored private var cachedHome: HomeSummary?
+    @ObservationIgnored weak var authenticationWindow: UIWindow?
+    @ObservationIgnored private var warmCredential: WindowCredential?
+    @ObservationIgnored private var credentialGeneration = 0
+    @ObservationIgnored private var windowAuthentication = false
+    private(set) var awaitingActivation = false
+    @ObservationIgnored private var unlockTiming: UnlockTiming?
+    @ObservationIgnored private var coverShownAt: ContinuousClock.Instant?
+
+    func didPresentAuthenticatedCover() {
+        if awaitingActivation, coverShownAt == nil { coverShownAt = .now }
+    }
+
+    enum HomeRoute: Hashable { case home, search, items, favorites, codes, audit, sync, tools, add, settings }
+    private(set) var pendingHomeRoute: HomeRoute?
+    @ObservationIgnored private var previewTap: ContinuousClock.Instant?
+
+    @ObservationIgnored private var previewTouch: ContinuousClock.Instant?
+    func notePreviewTouch() {
+        guard awaitingActivation, foreground, opened != nil, previewTouch == nil else { return }
+        previewTouch = .now
+    }
+
+    func selectHomeRoute(_ route: HomeRoute) {
+        guard awaitingActivation, foreground, opened != nil else { return }
+        if previewTap == nil { previewTap = .now }
+        pendingHomeRoute = route
+    }
+
+    func clearHomeRoute() { pendingHomeRoute = nil }
+    func endActivationWait() { awaitingActivation = false }
+    private static let timing = Logger(subsystem: "work.keeppassword.ios", category: "Unlock")
+
+    // Retain only the latest successful sample. No IDs, wall-clock times or vault data.
+    private struct UnlockTiming: Sendable {
+        let start, prepared, verified, decoded, ready: ContinuousClock.Instant
+
+        func milliseconds(to active: ContinuousClock.Instant) -> [String: Double] {
+            func ms(_ from: ContinuousClock.Instant, _ to: ContinuousClock.Instant) -> Double {
+                let duration = from.duration(to: to).components
+                return Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
+            }
+            return ["preflightMs": ms(start, prepared), "authenticationAndKeyMs": ms(start, verified),
+                    "decodeAndWaitMs": ms(verified, decoded), "summaryMs": ms(decoded, ready),
+                    "readyToActiveHomeMs": ms(ready, active), "keyToActiveHomeMs": ms(verified, active)]
+        }
+    }
+
+    func recordVisibleHome() {
+        guard opened != nil, let sample = unlockTiming else { return }
+        unlockTiming = nil
+        var values = sample.milliseconds(to: .now)
+        values["previewTouchReceived"] = previewTouch == nil ? 0 : 1
+        if let previewTouch {
+            let elapsed = sample.verified.duration(to: previewTouch).components
+            values["keyToPreviewTouchMs"] = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
+        }
+        if let previewTap {
+            let elapsed = sample.verified.duration(to: previewTap).components
+            values["keyToPreviewTapMs"] = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
+        }
+        previewTouch = nil
+        previewTap = nil
+        values["windowAuthentication"] = windowAuthentication ? 1 : 0
+        if let coverShownAt {
+            let elapsed = sample.verified.duration(to: coverShownAt).components
+            values["keyToCoverAttachedMs"] = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
+        }
+        coverShownAt = nil
+        Self.timing.notice("Unlock timings (ms): \(values.description, privacy: .public)")
+        Task.detached(priority: .utility) {
+            let file = URL.cachesDirectory.appending(path: "UnlockTiming.json")
+            try? JSONEncoder().encode(values).write(to: file, options: [.atomic, .completeFileProtection])
+        }
+    }
     private var automaticSyncTask: Task<Void, Never>?
     private var restoreRequiresManualSync: Bool
     private var lockGeneration = 0
@@ -116,15 +195,19 @@ final class VaultState {
     deinit { reachability.cancel() }
 
     var items: [VaultItem] { opened?.payload.entries.filter { $0.deletedAt == nil } ?? [] }
-    var spaces: [String] {
-        Array(Set((opened?.payload.spaces ?? []) + items.map(\.space))).sorted()
+    var home: HomeSummary {
+        // Observe all inputs even on a cache hit. Locking invalidates the preview immediately.
+        let session = opened
+        let scope = space
+        let ids = recent
+        if let cachedHome { return cachedHome }
+        let summary = HomeSummary(payload: session?.payload ?? .init(), space: scope, recentIDs: ids)
+        cachedHome = summary
+        return summary
     }
+    var spaces: [String] { home.spaces }
     var currentItems: [VaultItem] { items.filter { space == nil || $0.space == space } }
-    var recentItems: [VaultItem] {
-        let ids = Set(recent)
-        let lookup = Dictionary(uniqueKeysWithValues: currentItems.filter { ids.contains($0.id) }.map { ($0.id, $0) })
-        return recent.compactMap { lookup[$0] }
-    }
+    var recentItems: [VaultItem] { home.recent }
     var keyID: String? { opened?.key.id }
     var syncSummary: String {
         if binding == nil { return "设置云同步" }
@@ -171,7 +254,14 @@ final class VaultState {
 
     func lock() {
         lockGeneration += 1
+        credentialGeneration &+= 1
         opened = nil
+        pendingHomeRoute = nil
+        previewTouch = nil
+        previewTap = nil
+        awaitingActivation = false
+        coverShownAt = nil
+        unlockTiming = nil
         pendingKeyExport = nil
         recovery = nil
         message = nil
@@ -200,6 +290,11 @@ final class VaultState {
             }
             guard generation == lockGeneration else { return }
             clearShortKeyRetry()
+            #if DEBUG && targetEnvironment(simulator) && PERSONAL_TEAM_BUILD
+            if ProcessInfo.processInfo.arguments.contains("-simulateUnlockPreview") {
+                awaitingActivation = true
+            }
+            #endif
             opened = result
             refreshIndex(with: result.payload)
             if deviceKeyNeedsRepair { await repairDeviceKey(result.key) }
@@ -265,6 +360,7 @@ final class VaultState {
             }.value
             guard generation == lockGeneration else { return }
             clearShortKeyRetry()
+            invalidateWindowCredential()
             opened = restored
             refreshIndex(with: restored.payload)
             if deviceKeyNeedsRepair { await repairDeviceKey(restored.key) }
@@ -277,25 +373,51 @@ final class VaultState {
         await perform { generation in
             let shared = systemFill
             deviceUnlockIssue = nil
-            canRetryDeviceUnlock = (try? VaultKeychain.isDeviceUnlockEnabled(shared: shared, account: deviceAccount)) == true
+            canRetryDeviceUnlock = false
             authenticatingDevice = true
             defer { authenticatingDevice = false }
-            async let prepared = Task.detached(priority: .userInitiated) {
-                try? disk.prepareKeyUnlock()
-            }.value
+            let start = ContinuousClock.now
+            let preparation = Task.detached(priority: .userInitiated) {
+                let open = try disk.prepareKeyUnlock()
+                return (open, ContinuousClock.now)
+            }
+            defer { preparation.cancel() }
             do {
-                let key = try await Task.detached(priority: .userInitiated) { [deviceAccount] in
-                    try VaultKeychain.biometricDeviceKey(shared: shared, account: deviceAccount)
-                }.value
-                guard lockGeneration == generation else { return }
-                do {
-                    let openPrepared = await prepared
-                    let result = try await Task.detached(priority: .userInitiated) {
-                        if let openPrepared { return try openPrepared(key) }
-                        return try disk.unlock(key: key)
+                let key: VaultKey
+                windowAuthentication = false
+                if let credential = warmCredential, credential.supportsWindowAuthorization,
+                   let window = authenticationWindow,
+                   window.windowScene?.activationState == .foregroundActive {
+                    warmCredential = nil
+                    guard try VaultKeychain.isDeviceUnlockEnabled(shared: shared, account: deviceAccount) else {
+                        throw DeviceUnlockError.notEnabled
+                    }
+                    windowAuthentication = true
+                    key = try await credential.unlock(in: window)
+                } else {
+                    key = try await Task.detached(priority: .userInitiated) { [deviceAccount] in
+                        try await VaultKeychain.biometricDeviceKey(shared: shared, account: deviceAccount)
                     }.value
-                    guard lockGeneration == generation else { return }
+                }
+                let verified = ContinuousClock.now
+                guard foreground, lockGeneration == generation else { return }
+                do {
+                    let scope = space
+                    let ids = recent
+                    let (result, summary, prepared, decoded) = try await Task.detached(priority: .userInitiated) {
+                        let (open, prepared) = try await preparation.value
+                        let result = try open(key)
+                        let decoded = ContinuousClock.now
+                        let summary = HomeSummary(payload: result.payload, space: scope, recentIDs: ids)
+                        return (result, summary, prepared, decoded)
+                    }.value
+                    guard foreground, lockGeneration == generation else { return }
+                    unlockTiming = UnlockTiming(start: start, prepared: prepared, verified: verified,
+                                                decoded: decoded, ready: .now)
+                    awaitingActivation = true
                     opened = result
+                    cachedHome = summary
+                    prepareWindowCredential()
                     deviceKeyNeedsRepair = false
                     clearShortKeyRetry()
                     refreshIndex(with: result.payload)
@@ -307,8 +429,11 @@ final class VaultState {
                     guard lockGeneration == generation else { return }
                     deviceUnlockIssue = "Face ID 已通过，但暂时无法读取保险库：\(error.localizedDescription)"
                 }
-            } catch DeviceUnlockError.notEnabled, DeviceUnlockError.cancelled, DeviceUnlockError.authenticationFailed {
-                // The short key is available when device authentication is skipped or does not succeed.
+            } catch DeviceUnlockError.notEnabled {
+                canRetryDeviceUnlock = false
+            } catch DeviceUnlockError.cancelled, DeviceUnlockError.authenticationFailed {
+                guard lockGeneration == generation else { return }
+                canRetryDeviceUnlock = (try? VaultKeychain.isDeviceUnlockEnabled(shared: shared, account: deviceAccount)) == true
             } catch {
                 guard lockGeneration == generation else { return }
                 deviceUnlockIssue = error.localizedDescription
@@ -327,7 +452,32 @@ final class VaultState {
         return changed
     }
 
+    private func prepareWindowCredential() {
+        credentialGeneration &+= 1
+        let generation = credentialGeneration
+        let identifier = "kp.window.v1." + deviceAccount
+        warmCredential = nil
+        Task { [weak self] in
+            do {
+                let right = try await WindowCredential.freshRight(identifier: identifier)
+                guard let self, generation == self.credentialGeneration, self.foreground,
+                      let key = self.opened?.key else { return }
+                let wrapped = try await WindowCredential.seal(key, with: right)
+                guard generation == self.credentialGeneration, self.foreground, self.opened?.key.id == key.id else { return }
+                self.warmCredential = wrapped
+            } catch {
+                Self.timing.notice("Window authorization unavailable; next unlock uses Keychain")
+            }
+        }
+    }
+
+    private func invalidateWindowCredential() {
+        credentialGeneration &+= 1
+        warmCredential = nil
+    }
+
     private func repairDeviceKey(_ key: VaultKey) async {
+        invalidateWindowCredential()
         deviceKeyNeedsRepair = true
         let shared = systemFill
         do {
@@ -354,6 +504,7 @@ final class VaultState {
 
     func setDeviceUnlockEnabled(_ enabled: Bool) async {
         guard let key = opened?.key, deviceUnlockEnabled != enabled else { return }
+        invalidateWindowCredential()
         await perform { generation in
             let shared = systemFill
             try await Task.detached { [deviceAccount] in
@@ -620,6 +771,7 @@ final class VaultState {
             try await Task.detached { try disk.replace(vault, shortKey: shortKey) }.value
             if refreshDeviceKey { await repairDeviceKey(vault.key) }
             guard generation == lockGeneration else { return }
+            invalidateWindowCredential()
             opened = vault
             self.recovery = nil
             completedRecovery += 1
@@ -645,6 +797,7 @@ final class VaultState {
             try await Task.detached { try disk.replace(restored, shortKey: shortKey) }.value
             if refreshDeviceKey { await repairDeviceKey(key) }
             guard generation == lockGeneration else { return }
+            invalidateWindowCredential()
             opened = restored
             if binding != nil {
                 setRestoreSyncPause(true)
@@ -722,14 +875,16 @@ final class VaultState {
             let result = try await Self.sync.synchronize(opened, token: binding.deviceToken)
             try Task.checkCancellation()
             guard generation == lockGeneration else { return }
-            if result.payload != opened.payload { try disk.save(result) }
-            self.opened = result
-            if result.payload != opened.payload { scheduleObjectBackup(result) }
+            if result.payload != opened.payload {
+                try disk.save(result)
+                self.opened = result
+                scheduleObjectBackup(result)
+                refreshIndex(with: result.payload)
+            }
             setRestoreSyncPause(false)
             setSyncPending(false)
             lastSync = .now
             UserDefaults.standard.set(lastSync, forKey: profile + "vaultLastSync")
-            refreshIndex(with: result.payload)
             syncStatusText = "已同步 · \(Date.now.formatted(date: .omitted, time: .shortened))"
         } catch {
             syncStatusText = "同步暂停 · \(error.localizedDescription)"
@@ -761,5 +916,50 @@ private extension SyncFailure {
     static var retryRecovery: any Error { RecoveryChanged() }
     struct RecoveryChanged: LocalizedError {
         var errorDescription: String? { "云端版本已变化，请重新载入冲突。"}
+    }
+}
+
+// A per-process ciphertext only. The system stores its biometric-bound key pair,
+// never an additional copy of the vault key. Each use requires a new authorization.
+@MainActor
+private struct WindowCredential {
+    private static let algorithm = SecKeyAlgorithm.eciesEncryptionStandardVariableIVX963SHA256AESGCM
+    private let ciphertext: Data
+    private let right: LAPersistedRight
+
+    static func freshRight(identifier: String) async throws -> LAPersistedRight {
+        let store = LARightStore.shared
+        if let existing = try? await store.right(forIdentifier: identifier) {
+            try await store.removeRight(existing)
+        }
+        return try await store.saveRight(LARight(requirement: .biometryCurrentSet), identifier: identifier)
+    }
+
+    static func seal(_ key: VaultKey, with right: LAPersistedRight) async throws -> Self {
+        guard right.key.publicKey.canEncrypt(using: algorithm), right.key.canDecrypt(using: algorithm) else {
+            throw VaultError.unavailable
+        }
+        let ciphertext = try await right.key.publicKey.encrypt(key.export(), algorithm: algorithm)
+        return Self(ciphertext: ciphertext, right: right)
+    }
+
+    // The window method is an Objective-C category in LocalAuthenticationEmbeddedUI.
+    // A missing selector raises an Objective-C exception outside Swift error handling.
+    var supportsWindowAuthorization: Bool {
+        right.responds(to: #selector(LARight.authorize(localizedReason:in:completion:)))
+    }
+
+    func unlock(in window: UIWindow) async throws -> VaultKey {
+        do {
+            guard right.state != .authorized else { throw DeviceUnlockError.authenticationFailed }
+            try await right.authorize(localizedReason: "解锁密码箱", in: window)
+            guard right.state == .authorized else { throw DeviceUnlockError.authenticationFailed }
+            let bytes = try await right.key.decrypt(ciphertext, algorithm: Self.algorithm)
+            await right.deauthorize()
+            return try VaultKey(file: bytes)
+        } catch {
+            await right.deauthorize()
+            throw DeviceUnlockError.authenticationFailed
+        }
     }
 }

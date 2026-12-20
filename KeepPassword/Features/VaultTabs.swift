@@ -9,6 +9,7 @@ struct VaultTabs: View {
     @State private var query = ""
     @State private var otpPath: [VaultItem.ID] = []
     @State private var destination = Destination.home
+    @State private var activated: Set<Destination> = [.home]
     @State private var favoritesOnly = false
     @AppStorage("requestedShortcut") private var requestedShortcut = ""
 
@@ -19,34 +20,41 @@ struct VaultTabs: View {
                     HomeView(vault: vault, lock: lock, showItems: { favorites in
                         favoritesOnly = favorites
                         destination = .items
-                    }, showCodes: { destination = .codes })
+                    }, showCodes: { destination = .codes }, showSearch: { destination = .search })
                         .itemDestinations(in: vault)
                 }
             }
 
             Tab("条目", systemImage: "list.bullet", value: Destination.items) {
-                NavigationStack {
-                    ItemsView(vault: vault, favoritesOnly: $favoritesOnly)
-                        .itemDestinations(in: vault)
+                if activated.contains(.items) || destination == .items {
+                    NavigationStack {
+                        ItemsView(vault: vault, favoritesOnly: $favoritesOnly)
+                            .itemDestinations(in: vault)
+                    }
                 }
             }
 
             Tab("验证码", systemImage: "timer", value: Destination.codes) {
-                NavigationStack(path: $otpPath) {
-                    OTPListView(vault: vault) { otpPath.append($0) }
-                        .itemDestinations(in: vault)
+                if activated.contains(.codes) || destination == .codes {
+                    NavigationStack(path: $otpPath) {
+                        OTPListView(vault: vault) { otpPath.append($0) }
+                            .itemDestinations(in: vault)
+                    }
                 }
             }
 
             Tab(value: Destination.search, role: .search) {
-                NavigationStack {
-                    SearchView(vault: vault, query: query)
-                        .itemDestinations(in: vault)
+                if activated.contains(.search) || destination == .search {
+                    NavigationStack {
+                        SearchView(vault: vault, query: query)
+                            .itemDestinations(in: vault)
+                    }
                 }
             }
         }
         .searchable(text: $query, prompt: "名称、账号或标签")
-        .onChange(of: requestedShortcut, initial: true) { _, next in
+        .onChange(of: destination) { _, next in activated.insert(next) }
+        .onChange(of: vault.opened == nil ? "" : requestedShortcut, initial: true) { _, next in
             guard !next.isEmpty else { return }
             switch next {
             case "codes": destination = .codes

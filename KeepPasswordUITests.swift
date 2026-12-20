@@ -5,7 +5,7 @@ final class KeepPasswordUITests: XCTestCase {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-isolatedUITest", "-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-isolatedUITest", "-simulateUnlockPreview", "-AppleLanguages", "(zh-Hans)"]
         app.launch()
         func tap(_ label: String) {
             let button = app.buttons[label].firstMatch
@@ -44,6 +44,23 @@ final class KeepPasswordUITests: XCTestCase {
         tap("密码历史（1）")
         XCTAssertTrue(app.buttons["恢复此密码"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["SampleOnly123"].exists)
+        app.tabBars.buttons["首页"].tap()
+        tap("设置")
+        tap("立即锁定")
+        XCTAssertTrue(app.buttons["1"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.tabBars.buttons["首页"].exists)
+        XCTAssertFalse(row.exists)
+        for digit in 1...6 { app.buttons[String(digit)].tap() }
+        let preview = app.buttons["preview-tab-codes"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        XCTAssertFalse(row.exists)
+        for id in ["preview-tab-home", "preview-tab-items", "preview-tab-search", "preview-codes"] {
+            XCTAssertTrue(app.buttons[id].firstMatch.isHittable, id)
+        }
+        preview.tap()
+        XCTAssertTrue(app.buttons["添加验证码"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["首页"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
         #else
         throw XCTSkip("仅在隔离模拟器上运行")
         #endif

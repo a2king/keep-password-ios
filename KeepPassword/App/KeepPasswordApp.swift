@@ -29,17 +29,35 @@ private struct VaultRootView: View {
     @State private var lastInteraction = Date.now
     @State private var idleLocked = false
 
-    private var shielded: Bool { phase != .active || captured }
+    private var simulatingPreview: Bool {
+        #if DEBUG && targetEnvironment(simulator) && PERSONAL_TEAM_BUILD
+        vault.awaitingActivation && ProcessInfo.processInfo.arguments.contains("-simulateUnlockPreview")
+        #else
+        false
+        #endif
+    }
+
+    private var shielded: Bool { phase != .active || captured || simulatingPreview }
 
     var body: some View {
-        Group {
-            if vault.opened != nil {
+        let unlocked = vault.opened != nil
+        let preview = (phase == .inactive || simulatingPreview) && !captured && vault.foreground && unlocked && vault.awaitingActivation
+        ZStack {
+            // Lay out an empty tab hierarchy during authentication. Discard it on lock or cancellation.
+            if unlocked || vault.authenticatingDevice {
                 VaultTabs(vault: vault, lock: vault.lock)
-            } else if vault.exists {
-                UnlockView(vault: vault, automaticallyAuthenticates: !idleLocked)
-                    .id(unlockSession)
-            } else {
-                WelcomeView(vault: vault)
+                    .opacity(unlocked && !shielded ? 1 : 0)
+                    .accessibilityHidden(!unlocked || shielded)
+                    .allowsHitTesting(unlocked)
+                    .disabled(!unlocked)
+            }
+            if !unlocked {
+                if vault.exists {
+                    UnlockView(vault: vault, automaticallyAuthenticates: !idleLocked)
+                        .id(unlockSession)
+                } else {
+                    WelcomeView(vault: vault)
+                }
             }
         }
         .id(vault.profile)
@@ -56,7 +74,7 @@ private struct VaultRootView: View {
             unlockSession += 1
             vault = VaultState(profile: next)
         }
-        .background(WindowPrivacyShield(active: shielded) {
+        .background(WindowPrivacyShield(vault: vault, active: shielded, preview: preview, presented: vault.didPresentAuthenticatedCover) {
             if idleLockDelay > 0 { lastInteraction = .now }
         })
         .accessibilityHidden(shielded)
@@ -68,7 +86,9 @@ private struct VaultRootView: View {
         }
         .onChange(of: phase) { _, next in
             if next == .active { lastInteraction = .now }
+            if next != .inactive { vault.endActivationWait() }
             if next == .background {
+                vault.clearHomeRoute()
                 vault.setForeground(false)
                 backgroundAt = .now
                 if lockDelay == 0 { vault.lock() }
@@ -82,6 +102,12 @@ private struct VaultRootView: View {
                 vault.setForeground(true)
                 vault.didUnlock()
             }
+        }
+        .onChange(of: vault.pendingHomeRoute) { _, route in
+            if simulatingPreview && route != nil { vault.endActivationWait() }
+        }
+        .onChange(of: captured) { _, recording in
+            if recording { vault.clearHomeRoute() }
         }
         .task(id: idleLockDelay) {
             guard idleLockDelay > 0 else { return }
@@ -97,7 +123,11 @@ private struct VaultRootView: View {
             }
         }
         .onChange(of: vault.opened != nil) { _, opened in
-            if opened { idleLocked = false; lastInteraction = .now }
+            if opened {
+                if phase != .inactive && !simulatingPreview { vault.endActivationWait() }
+                idleLocked = false
+                lastInteraction = .now
+            }
         }
         .onChange(of: vault.pendingKeyExport) { _, value in
             #if DEBUG && targetEnvironment(simulator) && PERSONAL_TEAM_BUILD
@@ -151,36 +181,56 @@ private struct VaultLockBackdrop: View {
 }
 
 private struct WindowPrivacyShield: UIViewRepresentable {
+    let vault: VaultState
     let active: Bool
+    let preview: Bool
+    let presented: () -> Void
     let interaction: () -> Void
 
     func makeUIView(context: Context) -> Anchor { Anchor() }
 
     func updateUIView(_ view: Anchor, context: Context) {
+        view.vault = vault
+        vault.authenticationWindow = view.window
         view.active = active
+        view.preview = preview
+        view.presented = presented
         view.interaction = interaction
         view.updateCover()
     }
 
     static func dismantleUIView(_ view: Anchor, coordinator: ()) {
+        view.restoreAccessibility()
         view.cover.removeFromSuperview()
         view.activity.view?.removeGestureRecognizer(view.activity)
     }
 
     final class Anchor: UIView {
+        weak var vault: VaultState?
         var active = false
+        var preview = false
+        var presented: (() -> Void)?
+        private var homeCover: UIView?
         var interaction: (() -> Void)?
         fileprivate lazy var activity: ActivityRecognizer = {
-            let recognizer = ActivityRecognizer { [weak self] in self?.interaction?() }
+            let recognizer = ActivityRecognizer { [weak self] in
+                if self?.preview == true { self?.vault?.notePreviewTouch() }
+                self?.interaction?()
+            }
             recognizer.cancelsTouchesInView = false
             recognizer.delaysTouchesBegan = false
             recognizer.delaysTouchesEnded = false
             return recognizer
         }()
         fileprivate let cover: UIView = {
-            let view = UIHostingConfiguration { VaultLockBackdrop() }
+            let view = UIView()
+            let backdrop = UIHostingConfiguration { VaultLockBackdrop() }
                 .margins(.all, 0)
                 .makeContentView()
+            backdrop.frame = view.bounds
+            backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            backdrop.accessibilityElementsHidden = true
+            view.addSubview(backdrop)
             view.backgroundColor = .systemBackground
             view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.accessibilityViewIsModal = true
@@ -191,16 +241,52 @@ private struct WindowPrivacyShield: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            vault?.authenticationWindow = window
             activity.view?.removeGestureRecognizer(activity)
             window?.addGestureRecognizer(activity)
             updateCover()
         }
 
+        private weak var shieldedRoot: UIView?
+        private var previouslyHidden = false
+
+        func restoreAccessibility() {
+            shieldedRoot?.accessibilityElementsHidden = previouslyHidden
+            shieldedRoot = nil
+        }
+
         func updateCover() {
+            let root = active ? window?.rootViewController?.viewIfLoaded : nil
+            if root !== shieldedRoot {
+                restoreAccessibility()
+                shieldedRoot = root
+                previouslyHidden = root?.accessibilityElementsHidden ?? false
+                root?.accessibilityElementsHidden = true
+            }
+            cover.isAccessibilityElement = !preview
+            if !active || !preview {
+                homeCover?.removeFromSuperview()
+                homeCover = nil
+            }
             guard active, let window else { cover.removeFromSuperview(); return }
             if cover.superview !== window {
                 cover.frame = window.bounds
                 window.addSubview(cover)
+            }
+            if preview, homeCover == nil, let vault, vault.opened != nil {
+                let snapshot = AuthenticatedHomeCover(summary: vault.home, hasSync: vault.binding != nil) { [weak self, weak vault] route in
+                    guard let self, self.preview, self.active, self.window != nil else { return }
+                    vault?.selectHomeRoute(route)
+                }
+                let landing = UIHostingConfiguration { snapshot }
+                    .margins(.all, 0)
+                    .makeContentView()
+                landing.frame = cover.bounds
+                landing.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                landing.backgroundColor = .systemGroupedBackground
+                cover.addSubview(landing)
+                homeCover = landing
+                presented?()
             }
             window.bringSubviewToFront(cover)
         }

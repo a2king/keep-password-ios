@@ -183,9 +183,15 @@ public struct VaultPayload: Codable, Equatable, Sendable {
         spaces = try values.decodeIfPresent([String].self, forKey: .spaces) ?? []
         tags = try values.decodeIfPresent([String].self, forKey: .tags) ?? []
         entries = try values.decode([VaultItem].self, forKey: .entries)
-        guard Set(entries.map(\.id)).count == entries.count,
-              entries.allSatisfy({ Set($0.accounts.map(\.id)).count == $0.accounts.count }) else {
-            throw VaultError.invalidData
+        var ids = Set<UUID>(minimumCapacity: entries.count)
+        for item in entries {
+            guard ids.insert(item.id).inserted else { throw VaultError.invalidData }
+            if item.accounts.count > 1 {
+                var accounts = Set<UUID>(minimumCapacity: item.accounts.count)
+                for account in item.accounts where !accounts.insert(account.id).inserted {
+                    throw VaultError.invalidData
+                }
+            }
         }
     }
 
