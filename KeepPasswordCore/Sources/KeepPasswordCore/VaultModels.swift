@@ -31,6 +31,7 @@ public struct VaultAccount: Codable, Equatable, Identifiable, Sendable {
     public var id = UUID()
     public var username = ""
     public var password = ""
+    public var history: [PasswordRevision]?
     public var note: String?
     public var totpSecret: String?
     public var auth: String?
@@ -71,6 +72,8 @@ public struct VaultItem: Codable, Equatable, Identifiable, Sendable {
     public var customFields: [VaultCustomField] = []
     public var sshKeyId: UUID?
     public var nodes: [VaultNode] = []
+    public var attachments: [VaultAttachment]?
+    public var passkey: StoredPasskey?
     public var updatedAt: String?
     public var deletedAt: String?
 
@@ -82,7 +85,7 @@ public struct VaultItem: Codable, Equatable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, kind, name, url, note, accounts, space, tags, favorite
-        case fields, customFields, sshKeyId, nodes, updatedAt, deletedAt
+        case fields, customFields, sshKeyId, nodes, updatedAt, deletedAt, attachments, passkey
     }
 
     private enum LegacyKeys: String, CodingKey { case username, password, totpSecret }
@@ -101,6 +104,14 @@ public struct VaultItem: Codable, Equatable, Identifiable, Sendable {
         customFields = try values.decodeIfPresent([VaultCustomField].self, forKey: .customFields) ?? []
         sshKeyId = try values.decodeIfPresent(UUID.self, forKey: .sshKeyId)
         nodes = try values.decodeIfPresent([VaultNode].self, forKey: .nodes) ?? []
+        attachments = try values.decodeIfPresent([VaultAttachment].self, forKey: .attachments)
+        passkey = try values.decodeIfPresent(StoredPasskey.self, forKey: .passkey)
+        if let attachments {
+            guard Set(attachments.map(\.id)).count == attachments.count,
+                  attachments.allSatisfy({ $0.bytes.count <= VaultAttachment.limit && $0.isValid }) else {
+                throw VaultError.invalidData
+            }
+        }
         updatedAt = try values.decodeIfPresent(String.self, forKey: .updatedAt)
         deletedAt = try values.decodeIfPresent(String.self, forKey: .deletedAt)
         if let accounts = try values.decodeIfPresent([VaultAccount].self, forKey: .accounts) {
@@ -124,6 +135,23 @@ public struct VaultItem: Codable, Equatable, Identifiable, Sendable {
         let values = [name, type.title, space, url, note, address] + tags
             + accounts.map(\.username) + nodes.map(\.host) + nodes.map(\.name) + nodes.map(\.service)
         return values.contains { $0.localizedStandardContains(query) }
+    }
+
+    public var alphabeticalName: String {
+        if name.utf8.allSatisfy({ $0 < 128 }) { return name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
+        return name.applyingTransform(.toLatin, reverse: false)?
+            .folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? name
+    }
+
+    public func matchesSearch(_ query: String) -> Bool {
+        if matches(query) { return true }
+        let latin = alphabeticalName
+        let words = latin.split { !$0.isLetter && !$0.isNumber }
+        let condensed = words.joined()
+        let initials = String(words.compactMap(\.first))
+        let term = query.split(whereSeparator: \.isWhitespace).joined()
+        return !term.isEmpty && (condensed.localizedStandardContains(term) || initials.localizedStandardContains(term))
     }
 
     public mutating func remove(at timestamp: String) {
@@ -155,9 +183,15 @@ public struct VaultPayload: Codable, Equatable, Sendable {
         spaces = try values.decodeIfPresent([String].self, forKey: .spaces) ?? []
         tags = try values.decodeIfPresent([String].self, forKey: .tags) ?? []
         entries = try values.decode([VaultItem].self, forKey: .entries)
-        guard Set(entries.map(\.id)).count == entries.count,
-              entries.allSatisfy({ Set($0.accounts.map(\.id)).count == $0.accounts.count }) else {
-            throw VaultError.invalidData
+        var ids = Set<UUID>(minimumCapacity: entries.count)
+        for item in entries {
+            guard ids.insert(item.id).inserted else { throw VaultError.invalidData }
+            if item.accounts.count > 1 {
+                var accounts = Set<UUID>(minimumCapacity: item.accounts.count)
+                for account in item.accounts where !accounts.insert(account.id).inserted {
+                    throw VaultError.invalidData
+                }
+            }
         }
     }
 

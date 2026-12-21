@@ -68,8 +68,9 @@ private struct GeneratorView: View {
     }
 }
 
-private struct AuditView: View {
+struct AuditView: View {
     let vault: VaultState
+    @State private var category: AuditFinding.Category?
     @State private var leaks: [UUID: Int] = [:]
     @State private var started = false
     @State private var confirm = false
@@ -79,7 +80,13 @@ private struct AuditView: View {
             Section("本地检查") {
                 let findings = PasswordTools.audit(vault.items)
                 if findings.isEmpty { Text("未发现空密码、弱密码或重复密码。").foregroundStyle(.secondary) }
-                ForEach(findings) { finding in
+                Picker("风险类型", selection: $category) {
+                    Text("全部 \(findings.count)").tag(nil as AuditFinding.Category?)
+                    ForEach(AuditFinding.Category.allCases, id: \.self) { kind in
+                        Text("\(kind.rawValue) \(findings.filter { $0.category == kind }.count)").tag(Optional(kind))
+                    }
+                }
+                ForEach(findings.filter { category == nil || $0.category == category }) { finding in
                     NavigationLink(value: finding.itemID) {
                         LabeledContent(finding.title, value: finding.category.rawValue)
                     }
@@ -97,6 +104,7 @@ private struct AuditView: View {
             }
         }
         .navigationTitle("安全检查")
+        .onChange(of: vault.revision) { leaks = [:]; started = false }
         .confirmationDialog("查询已知泄露？", isPresented: $confirm) {
             Button("开始查询") { Task { await check() } }
         } message: { Text("查询服务只接收密码 SHA-1 哈希的前五位。") }

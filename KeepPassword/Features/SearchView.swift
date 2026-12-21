@@ -6,22 +6,40 @@ struct SearchView: View {
     let query: String
     @State private var searchesAllSpaces = false
 
-    private var results: [VaultItem] {
+    @State private var results: [VaultItem] = []
+    @State private var completed: Request?
+    private struct Request: Equatable {
+        let query: String
+        let space: String?
+        let revision: Int
+    }
+    private var request: Request {
+        Request(query: query, space: searchesAllSpaces ? nil : vault.space, revision: vault.revision)
+    }
+    private func search() async {
+        let target = request
+        results = []
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return [] }
+        guard !term.isEmpty else { return }
+        do { try await Task.sleep(for: .milliseconds(130)) } catch { return }
         let candidates = searchesAllSpaces ? vault.items : vault.currentItems
-        return candidates.filter { $0.matches(term) }
+        let work = Task.detached(priority: .userInitiated) { VaultSearch.results(in: candidates, query: term) }
+        let matches = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        guard !Task.isCancelled, request == target else { return }
+        results = matches
+        completed = target
     }
 
     var body: some View {
-        List(results) { item in
+        List(completed == request ? results : []) { item in
             NavigationLink(value: item.id) { ItemRow(item: item, showsSpace: true) }
         }
+        .task(id: request) { await search() }
         .listStyle(.insetGrouped)
         .overlay {
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ContentUnavailableView("搜索条目", systemImage: "magnifyingglass")
-            } else if results.isEmpty {
+            } else if completed != request { ProgressView() } else if results.isEmpty {
                 ContentUnavailableView.search
             }
         }

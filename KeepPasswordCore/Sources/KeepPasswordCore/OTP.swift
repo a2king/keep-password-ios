@@ -77,6 +77,10 @@ public struct OTP: Sendable {
         return (String(repeating: "0", count: digits - code.count) + code, period - Int(seconds % step))
     }
 
+    public func generatesSameCodes(as other: OTP) -> Bool {
+        secret == other.secret && digits == other.digits && period == other.period && algorithm == other.algorithm
+    }
+
     private static func decodeBase32(_ text: String) throws -> Data {
         var bits = 0
         var value = 0

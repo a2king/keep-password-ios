@@ -26,7 +26,7 @@ struct ItemEditorView: View {
         NavigationStack {
             Form {
                 Section(item.type.title) {
-                    TextField("名称", text: $item.name)
+                    TextField("名称", text: $item.name).accessibilityIdentifier("entry-name")
                     if item.type == .login { TextField("网址", text: $item.url).keyboardType(.URL).textInputAutocapitalization(.never) }
                     TextField("空间", text: $item.space)
                     TextField("标签，用顿号分隔", text: $tagText)
@@ -88,7 +88,7 @@ struct ItemEditorView: View {
             ForEach($item.accounts) { $account in
                 VStack(alignment: .leading, spacing: 12) {
                     TextField("用户名", text: $account.username).textInputAutocapitalization(.never)
-                    SecureField("密码", text: $account.password)
+                    SecureField("密码", text: $account.password).accessibilityIdentifier("entry-password")
                     Button("生成随机密码", systemImage: "key") { account.password = PasswordTools.password(length: 20) }
                     TextField("账号备注", text: optional($account.note))
                     if item.type == .login {
@@ -153,6 +153,10 @@ struct ItemEditorView: View {
     }
 
     private func save() {
+        if !isNew, vault.items.first(where: { $0.id == original.id }) != original {
+            error = "条目已被修改或删除，请重新打开后再编辑。"
+            return
+        }
         var saved = item
         saved.name = saved.name.trimmingCharacters(in: .whitespacesAndNewlines)
         saved.space = String(saved.space.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))

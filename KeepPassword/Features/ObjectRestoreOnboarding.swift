@@ -121,7 +121,8 @@ struct ObjectRestoreOnboarding: View {
             let archive = try await client.download(selected)
             let password = keySource == .password ? backupPassword : ""
             let restored = try await Task.detached(priority: .userInitiated) {
-                try ObjectBackupArchive.restore(archive, password: password, key: key)
+                try ObjectBackupArchive.restore(archive, password: password, key: key,
+                                                objectName: selected.key.split(separator: "/").last.map(String.init))
             }.value
             backupPassword = ""
             prepared = PreparedRestore(contents: restored)
@@ -161,7 +162,7 @@ private struct LocalRestoreOnboarding: View {
         .navigationTitle("从文件恢复")
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             do {
-                let bytes = try VaultFile.read(result.get(), limit: importsKey ? 4096 : 24 * 1024 * 1024)
+                let bytes = try VaultFile.read(result.get(), limit: importsKey ? 4096 : 32 * 1024 * 1024)
                 if importsKey { keyFile = bytes } else { archive = bytes }
             } catch { vault.message = error.localizedDescription }
         }

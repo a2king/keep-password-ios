@@ -13,6 +13,24 @@ public struct OpenVault: Sendable {
     }
 }
 
+public struct RestorePreview: Sendable {
+    public let added: Int
+    public let changed: Int
+    public let removed: Int
+    private let current: VaultPayload
+
+    public init(current: VaultPayload, restored: VaultPayload) {
+        self.current = current
+        let before = Dictionary(uniqueKeysWithValues: current.entries.filter { $0.deletedAt == nil }.map { ($0.id, $0) })
+        let after = Dictionary(uniqueKeysWithValues: restored.entries.filter { $0.deletedAt == nil }.map { ($0.id, $0) })
+        added = after.keys.filter { before[$0] == nil }.count
+        changed = after.keys.filter { before[$0] != nil && before[$0] != after[$0] }.count
+        removed = before.keys.filter { after[$0] == nil }.count
+    }
+
+    public func matchesCurrent(_ payload: VaultPayload) -> Bool { current == payload }
+}
+
 public struct VaultDisk: Sendable {
     private let file: URL
     public static let minimumShortKeyLength = 4
@@ -37,10 +55,11 @@ public struct VaultDisk: Sendable {
         self.init(directory: directory)
     }
 
-    public static func appPrivate() throws -> Self {
+    public static func appPrivate(profile: UUID? = nil) throws -> Self {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: true)
         var directory = support.appending(path: "KeepPassword", directoryHint: .isDirectory)
+        if let profile { directory.append(path: profile.uuidString, directoryHint: .isDirectory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -70,17 +89,53 @@ public struct VaultDisk: Sendable {
 
     public func unlock(key: VaultKey) throws -> OpenVault { try open(read(), key: key) }
 
-    public func save(_ session: OpenVault) throws {
+    public func prepareKeyUnlock() throws -> @Sendable (VaultKey) throws -> OpenVault {
+        let document = try read()
+        let expectedID = document.keyId
+        let openPayload = try document.backup.prepareOpen()
+        return { key in
+            guard key.id == expectedID else { throw VaultError.wrongKey }
+            return try OpenVault(key: key, payload: openPayload(key))
+        }
+    }
+
+    public func save(_ session: OpenVault, recentlyDeleted: [VaultItem]? = nil) throws {
         var document = try read()
         guard document.keyId == session.key.id else { throw VaultError.wrongKey }
         document.backup = try VaultArchive.seal(session.payload, key: session.key)
+        if let recentlyDeleted {
+            document.recentlyDeleted = recentlyDeleted.isEmpty ? nil :
+                try VaultArchive.seal(VaultPayload(entries: recentlyDeleted), key: session.key)
+        }
         try write(document)
+    }
+
+    public func recentlyDeleted(key: VaultKey, now: Date = .now) throws -> [VaultItem] {
+        var document = try read()
+        guard document.keyId == key.id else { throw VaultError.wrongKey }
+        guard let archive = document.recentlyDeleted else { return [] }
+        let items = try archive.open(key: key).entries
+        let cutoff = now.addingTimeInterval(-30 * 24 * 60 * 60).ISO8601Format(
+            .iso8601(timeZone: .gmt, includingFractionalSeconds: true)
+        )
+        let retained = items.filter { ($0.deletedAt ?? "") > cutoff }
+        if retained.count != items.count {
+            document.recentlyDeleted = retained.isEmpty ? nil :
+                try VaultArchive.seal(VaultPayload(entries: retained), key: key)
+            try write(document)
+        }
+        return retained
+    }
+
+    public func previousBackup() throws -> Data {
+        try Self.readBounded(file.deletingLastPathComponent().appending(path: "previous.kpbackup"))
     }
 
     public func replace(_ session: OpenVault, shortKey: String) throws {
         guard exists else { throw VaultError.noVault }
-        let document = try makeDocument(session, shortKey: shortKey)
+        var document = try makeDocument(session, shortKey: shortKey)
         let previous = try read()
+        if previous.keyId == session.key.id { document.recentlyDeleted = previous.recentlyDeleted }
         try JSONEncoder().encode(previous.backup).write(
             to: file.deletingLastPathComponent().appending(path: "previous.kpbackup"),
             options: Self.protectedWrite
@@ -118,6 +173,7 @@ public struct VaultDisk: Sendable {
 
     private func write(_ document: LocalVaultDocument, exclusive: Bool = false) throws {
         let bytes = try JSONEncoder().encode(document)
+        guard bytes.count <= 24 * 1024 * 1024 else { throw VaultError.tooLarge }
         if exclusive {
             // Link a complete temporary file into place without overwriting an existing vault.
             let temporary = file.deletingLastPathComponent().appending(path: UUID().uuidString)
@@ -148,12 +204,13 @@ public struct VaultDisk: Sendable {
     }
 }
 
-private struct LocalVaultDocument: Codable {
+private struct LocalVaultDocument: Codable, Sendable {
     var version = 3
     let keyId: String
     let kdf: VaultKDF
     let wrap: VaultCipher
     var backup: VaultArchive
+    var recentlyDeleted: VaultArchive?
 }
 
 public struct VaultArchive: Codable, Sendable {
@@ -194,10 +251,17 @@ public struct VaultArchive: Codable, Sendable {
         self.passwordWrap = passwordWrap
     }
 
+    fileprivate func prepareOpen() throws -> @Sendable (VaultKey) throws -> VaultPayload {
+        let box = try cipher.preparedBox()
+        let aad = "keep-password/payload/v\(version)|\(account)"
+        return { key in
+            let data = try VaultCipher.open(box, using: SymmetricKey(data: key.bytes), aad: aad)
+            return try JSONDecoder().decode(VaultPayload.self, from: data)
+        }
+    }
+
     public func open(key: VaultKey) throws -> VaultPayload {
-        let data = try cipher.open(using: SymmetricKey(data: key.bytes),
-                                   aad: "keep-password/payload/v\(version)|\(account)")
-        return try JSONDecoder().decode(VaultPayload.self, from: data)
+        try prepareOpen()(key)
     }
 
     public var isLegacyPasswordWrapped: Bool { version == 2 && kdf != nil && passwordWrap != nil }
@@ -257,7 +321,9 @@ public enum VaultKeychain {
         let status = SecItemAdd(item as CFDictionary, nil)
         if status == errSecDuplicateItem {
             let selector = try query(account: account, shared: shared)
-            let updateStatus = SecItemUpdate(selector as CFDictionary, attributes as CFDictionary)
+            // A device credential already has its access control. Replace its data atomically.
+            let update = protected ? [kSecValueData as String: data] : attributes
+            let updateStatus = SecItemUpdate(selector as CFDictionary, update as CFDictionary)
             if updateStatus != errSecSuccess { try throwKeychainError(updateStatus, forDeviceUnlock: protected) }
         } else if status != errSecSuccess {
             try throwKeychainError(status, forDeviceUnlock: protected)
@@ -296,8 +362,8 @@ public enum VaultKeychain {
 
     public static let biometricAccount = "vault-device-unlock"
 
-    public static func isDeviceUnlockEnabled(shared: Bool = true) throws -> Bool {
-        var item = try query(account: biometricAccount, shared: shared)
+    public static func isDeviceUnlockEnabled(shared: Bool = true, account: String = biometricAccount) throws -> Bool {
+        var item = try query(account: account, shared: shared)
         item[kSecReturnAttributes as String] = true
         item[kSecMatchLimit as String] = kSecMatchLimitOne
         let context = LAContext()
@@ -322,22 +388,38 @@ public enum VaultKeychain {
         return try VaultKey(bytes: bytes)
     }
 
-    public static func biometricDeviceKey(shared: Bool) throws -> VaultKey {
-        let context = LAContext()
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else {
-            throw DeviceUnlockError.authenticationFailed
+    public static func biometricDeviceKey(shared: Bool, account: String = biometricAccount) async throws -> VaultKey {
+        // Avoid prompting for a vault whose device key was never enrolled.
+        guard try isDeviceUnlockEnabled(shared: shared, account: account) else {
+            throw DeviceUnlockError.notEnabled
         }
-        context.localizedReason = "解锁 Keep Password 保险库"
+        let context = LAContext()
+        defer { context.invalidate() }
         context.localizedFallbackTitle = ""
         context.localizedCancelTitle = "使用短密钥"
-        // Let the protected Keychain read perform authentication and return the key in one operation.
-        guard let bytes = try read(account: biometricAccount, shared: shared, context: context) else {
+        do {
+            guard try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                                                   localizedReason: "解锁密码箱") else {
+                throw DeviceUnlockError.authenticationFailed
+            }
+        } catch let error as LAError {
+            switch error.code {
+            case .userCancel, .userFallback, .appCancel, .systemCancel:
+                throw DeviceUnlockError.cancelled
+            default:
+                throw DeviceUnlockError.authenticationFailed
+            }
+        }
+        // Use this one successful evaluation for the protected read. Never present a second sheet.
+        try Task.checkCancellation()
+        context.interactionNotAllowed = true
+        guard let bytes = try read(account: account, shared: shared, context: context) else {
             throw DeviceUnlockError.notEnabled
         }
         return try VaultKey(bytes: bytes)
     }
 
-    public static func enableDeviceKey(_ key: VaultKey, shared: Bool = true) throws {
+    public static func enableDeviceKey(_ key: VaultKey, shared: Bool = true, account: String = biometricAccount) throws {
         #if os(iOS)
         let context = LAContext()
         var error: NSError?
@@ -348,7 +430,7 @@ public enum VaultKeychain {
             throw DeviceUnlockError.authenticationFailed
         }
         #endif
-        try write(key.bytes, account: biometricAccount, protected: true, shared: shared)
+        try write(key.bytes, account: account, protected: true, shared: shared)
     }
 
     private static func throwKeychainError(_ status: OSStatus, forDeviceUnlock: Bool) throws -> Never {

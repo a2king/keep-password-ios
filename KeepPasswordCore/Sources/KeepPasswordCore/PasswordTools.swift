@@ -2,8 +2,9 @@ import CryptoKit
 import Foundation
 
 public struct AuditFinding: Identifiable, Sendable {
-    public var id: String { itemID.uuidString + category.rawValue }
-    public enum Category: String, Sendable { case empty = "空密码", weak = "弱密码", repeated = "重复密码" }
+    public var id: String { itemID.uuidString + accountID.uuidString + category.rawValue }
+    public enum Category: String, Sendable, CaseIterable { case empty = "空密码", weak = "弱密码", repeated = "重复密码" }
+    public let accountID: UUID
     public let itemID: UUID
     public let title: String
     public let category: Category
@@ -45,22 +46,25 @@ public enum PasswordTools {
 
     public static func audit(_ items: [VaultItem]) -> [AuditFinding] {
         let entries = items.filter { $0.deletedAt == nil && [.login, .database, .server, .cluster].contains($0.type) }
-        let occurrences = Dictionary(grouping: entries.flatMap(\.accounts).map(\.password).filter { !$0.isEmpty }, by: { $0 })
+        let occurrences = Dictionary(grouping: entries.flatMap(\.accounts).filter { $0.auth != "sshKey" }.map(\.password).filter { !$0.isEmpty }, by: { $0 })
         return entries.flatMap { entry in
-            var categories = Set<AuditFinding.Category>()
+            var findings = [AuditFinding]()
             for account in entry.accounts where account.auth != "sshKey" {
+                var categories = [AuditFinding.Category]()
                 let password = account.password
                 if password.isEmpty, account.totpSecret != nil, account.username.isEmpty { continue }
-                if password.isEmpty { categories.insert(.empty) }
+                if password.isEmpty { categories.append(.empty) }
                 else if password.count < 10 || Set(password).count < 5 ||
                             ["password123", "1234567890", "qwerty1234"].contains(password.lowercased()) {
-                    categories.insert(.weak)
+                    categories.append(.weak)
                 }
-                if (occurrences[password]?.count ?? 0) > 1 { categories.insert(.repeated) }
+                if (occurrences[password]?.count ?? 0) > 1 { categories.append(.repeated) }
+                for category in categories {
+                    let label = account.username.isEmpty ? entry.name : entry.name + " · " + account.username
+                    findings.append(AuditFinding(accountID: account.id, itemID: entry.id, title: label, category: category))
+                }
             }
-            return categories.sorted { $0.rawValue < $1.rawValue }.map {
-                AuditFinding(itemID: entry.id, title: entry.name, category: $0)
-            }
+            return findings
         }
     }
 
