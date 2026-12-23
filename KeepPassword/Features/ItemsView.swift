@@ -129,6 +129,7 @@ struct ItemsView: View {
             ToolbarItem(placement: .topBarLeading) { SpacePicker(vault: vault) }
             ToolbarItem(placement: .topBarTrailing) {
                 EditButton()
+                    .disabled(!vault.vaultReady)
             }
             ToolbarItem(placement: .bottomBar) {
                 if !selection.isEmpty {

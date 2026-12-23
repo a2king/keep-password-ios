@@ -71,10 +71,10 @@ struct HomeView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .onChange(of: vault.opened != nil && phase == .active && !captured, initial: true) { _, visible in
+        .onChange(of: vault.isUnlocked && phase == .active && !captured, initial: true) { _, visible in
             if visible { vault.recordVisibleHome() }
         }
-        .onChange(of: phase == .active && !captured && vault.foreground && vault.opened != nil ? vault.pendingHomeRoute : nil, initial: true) { _, route in
+        .onChange(of: phase == .active && !captured && vault.foreground && vault.isUnlocked ? vault.pendingHomeRoute : nil, initial: true) { _, route in
             guard let route else { return }
             vault.clearHomeRoute()
             switch route {
@@ -218,18 +218,14 @@ struct AuthenticatedHomeCover: View {
             }
             .listStyle(.insetGrouped)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack(spacing: 12) {
-                    HStack(spacing: 0) {
-                        tab(.home, "首页", "house.fill")
-                        tab(.items, "条目", "list.bullet")
-                        tab(.codes, "验证码", "timer")
-                    }
-                    .padding(4)
-                    .glassEffect(.regular, in: Capsule())
+                HStack(spacing: 0) {
+                    tab(.home, "首页", "house.fill")
+                    tab(.items, "条目", "list.bullet")
+                    tab(.codes, "验证码", "timer")
                     tab(.search, "搜索", "magnifyingglass")
-                        .frame(width: 60, height: 60)
-                        .glassEffect(.regular, in: Circle())
                 }
+                .padding(4)
+                .glassEffect(.regular, in: Capsule())
                 .padding(.horizontal, 16)
                 .padding(.bottom, 12)
             }
@@ -247,9 +243,7 @@ struct AuthenticatedHomeCover: View {
         } label: {
             VStack(spacing: 2) {
                 Image(systemName: icon).font(.system(size: 20, weight: .medium))
-                if route != .search {
-                    Text(title).font(.caption2.weight(.medium)).lineLimit(1)
-                }
+                Text(title).font(.caption2.weight(.medium)).lineLimit(1)
             }
             .foregroundStyle(current == route ? Color.indigo : Color.primary)
             .frame(maxWidth: .infinity, minHeight: 52)

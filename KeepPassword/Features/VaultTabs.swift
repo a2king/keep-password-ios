@@ -43,7 +43,7 @@ struct VaultTabs: View {
                 }
             }
 
-            Tab(value: Destination.search, role: .search) {
+            Tab("搜索", systemImage: "magnifyingglass", value: Destination.search) {
                 if activated.contains(.search) || destination == .search {
                     NavigationStack {
                         SearchView(vault: vault, query: query)
@@ -54,7 +54,7 @@ struct VaultTabs: View {
         }
         .searchable(text: $query, prompt: "名称、账号或标签")
         .onChange(of: destination) { _, next in activated.insert(next) }
-        .onChange(of: vault.opened == nil ? "" : requestedShortcut, initial: true) { _, next in
+        .onChange(of: vault.isUnlocked ? requestedShortcut : "", initial: true) { _, next in
             guard !next.isEmpty else { return }
             switch next {
             case "codes": destination = .codes
