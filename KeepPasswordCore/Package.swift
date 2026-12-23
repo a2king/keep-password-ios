@@ -11,7 +11,11 @@ let package = Package(
             exclude: ["LICENSE", "UPSTREAM.md"],
             cSettings: [.define("ARGON2_NO_THREADS")]
         ),
-        .target(name: "KeepPasswordCore", dependencies: ["CArgon2"]),
+        .target(
+            name: "KeepPasswordCore",
+            dependencies: ["CArgon2"],
+            linkerSettings: [.linkedLibrary("sqlite3")]
+        ),
         .testTarget(name: "KeepPasswordCoreTests", dependencies: ["KeepPasswordCore"],
                     resources: [.copy("Fixtures")])
     ]

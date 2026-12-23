@@ -87,7 +87,7 @@ struct ItemDetailView: View {
 
             AttachmentSection(vault: vault, item: item)
             if !item.note.isEmpty { Section("备注") { FieldRow("备注", item.note) } }
-            Section { Button("删除条目", role: .destructive) { deleting = true }.disabled(vault.busy) }
+            Section { Button("删除条目", role: .destructive) { deleting = true }.disabled(vault.busy || !vault.vaultReady) }
         }
         .listStyle(.insetGrouped)
         .navigationTitle(item.name)
@@ -99,7 +99,7 @@ struct ItemDetailView: View {
                 }
                 .disabled(vault.busy)
             }
-            if item.passkey == nil { ToolbarItem(placement: .topBarTrailing) { Button("编辑") { editing = true }.disabled(vault.busy) } }
+            if item.passkey == nil { ToolbarItem(placement: .topBarTrailing) { Button("编辑") { editing = true }.disabled(vault.busy || !vault.vaultReady) } }
         }
         .sheet(isPresented: $editing) { ItemEditorView(original: item, isNew: false, vault: vault) }
         .confirmationDialog("删除这条记录？", isPresented: $deleting, titleVisibility: .visible) {
@@ -287,6 +287,9 @@ private struct AttachmentSection: View {
 
     var body: some View {
         Section("加密附件") {
+            if !vault.vaultReady {
+                Text("附件将在保险库完整载入后显示。").foregroundStyle(.secondary)
+            }
             ForEach(item.attachments ?? []) { file in
                 Button {
                     selected = file
@@ -297,7 +300,7 @@ private struct AttachmentSection: View {
             }
             Button("添加附件（每个最多 1 MiB）", systemImage: "paperclip") { importing = true }
         }
-        .disabled(vault.busy)
+        .disabled(vault.busy || !vault.vaultReady)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             do {
                 let url = try result.get()

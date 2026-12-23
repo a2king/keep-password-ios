@@ -63,4 +63,43 @@ final class UnlockTests: XCTestCase {
             XCTAssertThrowsError(try open(VaultKey.generate()))
         }
     }
+
+    func testCatalogKeepsPasswordsAndTracksVaultWrites() throws {
+        let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let disk = VaultDisk(directory: dir)
+        var item = VaultItem()
+        item.name = "示例登录"
+        item.url = "https://example.com"
+        item.accounts = [VaultAccount()]
+        item.accounts[0].username = "demo"
+        item.accounts[0].password = "catalog-secret"
+        item.accounts[0].totpSecret = "MFRGGZDFMZTWQ2LK"
+        var vault = try disk.create(shortKey: "123456", payload: VaultPayload(entries: [item]))
+        let loaded = try XCTUnwrap(disk.loadCatalog())
+        XCTAssertEqual(loaded.entries.first?.accounts.first?.password, "catalog-secret")
+        XCTAssertEqual(loaded.entries.first?.accounts.first?.totpSecret, "MFRGGZDFMZTWQ2LK")
+        let vaultBytes = try Data(contentsOf: dir.appending(path: "vault.kp"))
+        XCTAssertFalse(String(decoding: vaultBytes, as: UTF8.self).contains("catalog-secret"))
+
+        vault.payload.entries[0].accounts[0].password = "updated-secret"
+        try disk.save(vault)
+        XCTAssertEqual(try disk.loadCatalog()?.entries.first?.accounts.first?.password, "updated-secret")
+
+        let catalogStart = ContinuousClock.now
+        let catalog = try XCTUnwrap(disk.loadCatalog())
+        print("Catalog load \(catalogStart.duration(to: .now))")
+        XCTAssertEqual(catalog.entries.count, 1)
+
+        _ = try disk.recentlyDeleted(key: vault.key)
+        XCTAssertEqual(try disk.loadCatalog()?.entries.first?.accounts.first?.password, "updated-secret")
+
+        let other = dir.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let otherDisk = VaultDisk(directory: other)
+        _ = try otherDisk.create(shortKey: "123456")
+        try Data(contentsOf: other.appending(path: "vault.kp")).write(to: dir.appending(path: "vault.kp"))
+        XCTAssertNil(try disk.loadCatalog())
+    }
 }
