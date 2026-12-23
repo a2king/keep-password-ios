@@ -32,7 +32,9 @@ public struct RestorePreview: Sendable {
 }
 
 public struct VaultDisk: Sendable {
+    private let directory: URL
     private let file: URL
+    private let catalog: VaultCatalog
     public static let minimumShortKeyLength = 4
     public static let numericShortKeyLength = 6
 
@@ -52,6 +54,7 @@ public struct VaultDisk: Sendable {
         guard let directory = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: AppGroupProbe.identifier
         ) else { throw VaultError.unavailable }
+        Self.excludeFromBackup(directory)
         self.init(directory: directory)
     }
 
@@ -68,7 +71,30 @@ public struct VaultDisk: Sendable {
     }
 
     init(directory: URL) {
+        self.directory = directory
         file = directory.appending(path: "vault.kp", directoryHint: .notDirectory)
+        catalog = VaultCatalog(directory: directory)
+        Self.excludeFromBackup(directory)
+    }
+
+    public func vaultFingerprint() throws -> String { try catalog.fingerprint(of: file) }
+
+    public func keyID() throws -> String { try read().keyId }
+
+    public func loadCatalog() throws -> VaultPayload? {
+        guard exists else { return nil }
+        return try catalog.load(matching: vaultFingerprint(), keyID: keyID())
+    }
+
+    public func storeCatalog(_ payload: VaultPayload, keyID: String) throws {
+        try catalog.replace(payload: payload, keyID: keyID, fingerprint: vaultFingerprint())
+    }
+
+    private static func excludeFromBackup(_ directory: URL) {
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var url = directory
+        try? url.setResourceValues(values)
     }
 
     public var exists: Bool { FileManager.default.fileExists(atPath: file.path) }
@@ -78,6 +104,7 @@ public struct VaultDisk: Sendable {
         let session = try OpenVault(key: key ?? .generate(), payload: payload)
         let document = try makeDocument(session, shortKey: shortKey)
         try write(document, exclusive: true)
+        try storeCatalog(session.payload, keyID: session.key.id)
         return session
     }
 
@@ -108,6 +135,7 @@ public struct VaultDisk: Sendable {
                 try VaultArchive.seal(VaultPayload(entries: recentlyDeleted), key: session.key)
         }
         try write(document)
+        try storeCatalog(session.payload, keyID: session.key.id)
     }
 
     public func recentlyDeleted(key: VaultKey, now: Date = .now) throws -> [VaultItem] {
@@ -123,6 +151,7 @@ public struct VaultDisk: Sendable {
             document.recentlyDeleted = retained.isEmpty ? nil :
                 try VaultArchive.seal(VaultPayload(entries: retained), key: key)
             try write(document)
+            try catalog.updateFingerprint(vaultFingerprint(), keyID: key.id)
         }
         return retained
     }
@@ -141,6 +170,7 @@ public struct VaultDisk: Sendable {
             options: Self.protectedWrite
         )
         try write(document)
+        try storeCatalog(session.payload, keyID: session.key.id)
     }
 
     public func changeShortKey(current: String, new: String) throws {

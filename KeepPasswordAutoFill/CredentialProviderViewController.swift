@@ -136,15 +136,15 @@ private struct ProviderView: View {
     let close: () -> Void
     @Environment(\.scenePhase) private var phase
     @Environment(\.isSceneCaptured) private var captured
-    @State private var vault: OpenVault?
+    @State private var payload: VaultPayload?
     @State private var error: String?
     @State private var busy = false
     @State private var query = ""
     @State private var selection: FillCandidate?
 
     private var candidates: [FillCandidate] {
-        guard let vault else { return [] }
-        let all = candidateList(in: vault)
+        guard let payload else { return [] }
+        let all = candidateList(in: payload)
         let hosts = Set(services.compactMap(FillCandidate.host))
         let matching = all.filter { candidate in services.contains(where: candidate.matches) }
             .sorted { !hosts.isDisjoint(with: $0.hosts) && hosts.isDisjoint(with: $1.hosts) }
@@ -160,7 +160,7 @@ private struct ProviderView: View {
             Group {
                 if let configuration {
                     ContentUnavailableView("自动填充设置", systemImage: "lock.shield", description: Text(configuration))
-                } else if vault != nil {
+                } else if payload != nil {
                     List(candidates) { candidate in
                         Button {
                             if let service = services.first, !candidate.hosts.contains(FillCandidate.host(service) ?? "") {
@@ -201,7 +201,7 @@ private struct ProviderView: View {
                 if let selection {
                     Button("仅此次") { select(selection) }
                     if !forCodes { Button("记住此网站并填充") {
-                        guard let service = services.first, vault != nil else { return }
+                        guard let service = services.first, payload != nil else { return }
                         do {
                             try FillAssociationQueue.add(candidate: selection, service: service)
                             select(selection)
@@ -215,22 +215,27 @@ private struct ProviderView: View {
                 Rectangle().fill(Color(uiColor: .systemBackground)).ignoresSafeArea()
             }
         }
-        .onChange(of: phase) { _, status in if status == .background { vault = nil; selection = nil } }
+        .onChange(of: phase) { _, status in if status == .background { payload = nil; selection = nil } }
     }
 
     private func open() async {
         busy = true
         defer { busy = false }
         do {
-            let session = try await Task.detached(priority: .userInitiated) {
-                try VaultDisk().unlock(key: VaultKeychain.deviceKey())
+            let loaded = try await Task.detached(priority: .userInitiated) {
+                let key = try VaultKeychain.deviceKey()
+                let disk = try VaultDisk()
+                if let catalog = try? disk.loadCatalog() { return catalog }
+                let session = try disk.unlock(key: key)
+                try disk.storeCatalog(session.payload, keyID: session.key.id)
+                return session.payload
             }.value
             if phase != .background && !captured {
-                if let requestedID, let candidate = candidateList(in: session)
+                if let requestedID, let candidate = candidateList(in: loaded)
                     .first(where: { $0.id == requestedID && !Set(services.compactMap(FillCandidate.host)).isDisjoint(with: $0.hosts) }) {
                     authenticate(candidate)
                 } else {
-                    vault = session
+                    payload = loaded
                 }
             }
         } catch {
@@ -238,8 +243,8 @@ private struct ProviderView: View {
         }
     }
 
-    private func candidateList(in session: OpenVault) -> [FillCandidate] {
-        forCodes ? FillCandidate.codeCandidates(in: session.payload) : FillCandidate.candidates(in: session.payload)
+    private func candidateList(in payload: VaultPayload) -> [FillCandidate] {
+        forCodes ? FillCandidate.codeCandidates(in: payload) : FillCandidate.candidates(in: payload)
     }
 }
 

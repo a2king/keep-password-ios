@@ -40,7 +40,7 @@ private struct VaultRootView: View {
     private var shielded: Bool { phase != .active || captured || simulatingPreview }
 
     var body: some View {
-        let unlocked = vault.opened != nil
+        let unlocked = vault.isUnlocked
         let preview = (phase == .inactive || simulatingPreview) && !captured && vault.foreground && unlocked && vault.awaitingActivation
         ZStack {
             // Lay out an empty tab hierarchy during authentication. Discard it on lock or cancellation.
@@ -62,7 +62,7 @@ private struct VaultRootView: View {
         }
         .id(vault.profile)
         .safeAreaInset(edge: .top) {
-            if vault.opened == nil && !VaultState.profiles.isEmpty {
+            if !vault.isUnlocked && !VaultState.profiles.isEmpty {
                 VaultSwitcher(vault: vault)
             }
         }
@@ -113,7 +113,7 @@ private struct VaultRootView: View {
             guard idleLockDelay > 0 else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                if phase == .active, vault.opened != nil, !vault.busy,
+                if phase == .active, vault.isUnlocked, !vault.busy,
                    Date.now.timeIntervalSince(lastInteraction) >= Double(idleLockDelay) {
                     idleLocked = true
                     vault.lock()
@@ -122,7 +122,7 @@ private struct VaultRootView: View {
                 }
             }
         }
-        .onChange(of: vault.opened != nil) { _, opened in
+        .onChange(of: vault.isUnlocked) { _, opened in
             if opened {
                 if phase != .inactive && !simulatingPreview { vault.endActivationWait() }
                 idleLocked = false
@@ -273,7 +273,7 @@ private struct WindowPrivacyShield: UIViewRepresentable {
                 cover.frame = window.bounds
                 window.addSubview(cover)
             }
-            if preview, homeCover == nil, let vault, vault.opened != nil {
+            if preview, homeCover == nil, let vault, vault.isUnlocked {
                 let snapshot = AuthenticatedHomeCover(summary: vault.home, hasSync: vault.binding != nil) { [weak self, weak vault] route in
                     guard let self, self.preview, self.active, self.window != nil else { return }
                     vault?.selectHomeRoute(route)
@@ -363,7 +363,7 @@ private struct UnlockView: View {
             attemptedDeviceUnlock = true
             Task {
                 await vault.deviceUnlock()
-                showsShortKey = vault.opened == nil
+                showsShortKey = !vault.isUnlocked
             }
         }
     }

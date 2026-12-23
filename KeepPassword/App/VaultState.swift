@@ -18,9 +18,19 @@ enum AppVariant {
 @MainActor @Observable
 final class VaultState {
     private(set) var revision = 0
+    private(set) var sessionOpen = false {
+        didSet { revision &+= 1; cachedHome = nil }
+    }
     private(set) var opened: OpenVault? {
         didSet { revision &+= 1; cachedHome = nil }
     }
+    private var catalogPayload: VaultPayload? {
+        didSet { revision &+= 1; cachedHome = nil }
+    }
+    private var cachedFingerprint: String?
+    @ObservationIgnored private var hydrateTask: Task<Void, Never>?
+    var isUnlocked: Bool { sessionOpen }
+    var vaultReady: Bool { sessionOpen && opened != nil }
     private(set) var exists = false
     private(set) var busy = false
     private(set) var deviceUnlockEnabled: Bool?
@@ -67,12 +77,12 @@ final class VaultState {
 
     @ObservationIgnored private var previewTouch: ContinuousClock.Instant?
     func notePreviewTouch() {
-        guard awaitingActivation, foreground, opened != nil, previewTouch == nil else { return }
+        guard awaitingActivation, foreground, sessionOpen, previewTouch == nil else { return }
         previewTouch = .now
     }
 
     func selectHomeRoute(_ route: HomeRoute) {
-        guard awaitingActivation, foreground, opened != nil else { return }
+        guard awaitingActivation, foreground, sessionOpen else { return }
         if previewTap == nil { previewTap = .now }
         pendingHomeRoute = route
     }
@@ -97,7 +107,7 @@ final class VaultState {
     }
 
     func recordVisibleHome() {
-        guard opened != nil, let sample = unlockTiming else { return }
+        guard sessionOpen, let sample = unlockTiming else { return }
         unlockTiming = nil
         var values = sample.milliseconds(to: .now)
         values["previewTouchReceived"] = previewTouch == nil ? 0 : 1
@@ -194,14 +204,18 @@ final class VaultState {
 
     deinit { reachability.cancel() }
 
-    var items: [VaultItem] { opened?.payload.entries.filter { $0.deletedAt == nil } ?? [] }
+    var items: [VaultItem] {
+        guard sessionOpen else { return [] }
+        let entries = opened?.payload.entries ?? catalogPayload?.entries ?? []
+        return entries.filter { $0.deletedAt == nil }
+    }
     var home: HomeSummary {
         // Observe all inputs even on a cache hit. Locking invalidates the preview immediately.
-        let session = opened
+        let payload = sessionOpen ? (opened?.payload ?? catalogPayload ?? .init()) : .init()
         let scope = space
         let ids = recent
         if let cachedHome { return cachedHome }
-        let summary = HomeSummary(payload: session?.payload ?? .init(), space: scope, recentIDs: ids)
+        let summary = HomeSummary(payload: payload, space: scope, recentIDs: ids)
         cachedHome = summary
         return summary
     }
@@ -255,7 +269,8 @@ final class VaultState {
     func lock() {
         lockGeneration += 1
         credentialGeneration &+= 1
-        opened = nil
+        sessionOpen = false
+        catalogPayload = nil
         pendingHomeRoute = nil
         previewTouch = nil
         previewTap = nil
@@ -267,8 +282,42 @@ final class VaultState {
         message = nil
         deviceUnlockIssue = nil
         pendingBackup = nil
+        hydrateTask?.cancel()
+        hydrateTask = nil
         automaticSyncTask?.cancel()
         automaticSyncTask = nil
+    }
+
+    private func present(_ result: OpenVault, disk: VaultDisk) throws {
+        try disk.storeCatalog(result.payload, keyID: result.key.id)
+        opened = result
+        catalogPayload = nil
+        cachedFingerprint = try disk.vaultFingerprint()
+        sessionOpen = true
+        refreshIndex(with: result.payload)
+    }
+
+    private func startHydration(disk: VaultDisk, key: VaultKey, generation: Int) {
+        hydrateTask?.cancel()
+        hydrateTask = Task { [weak self] in
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try disk.unlock(key: key)
+                }.value
+                guard let self, !Task.isCancelled, self.sessionOpen, self.lockGeneration == generation,
+                      self.foreground else { return }
+                try disk.storeCatalog(result.payload, keyID: result.key.id)
+                self.opened = result
+                self.catalogPayload = nil
+                self.cachedFingerprint = try disk.vaultFingerprint()
+                self.prepareWindowCredential()
+                self.refreshIndex(with: result.payload)
+                self.didUnlock()
+            } catch {
+                guard let self, self.sessionOpen, self.lockGeneration == generation else { return }
+                self.message = "保险库完整内容尚未载入：\(error.localizedDescription)"
+            }
+        }
     }
 
     func unlock(shortKey: String) async {
@@ -295,8 +344,7 @@ final class VaultState {
                 awaitingActivation = true
             }
             #endif
-            opened = result
-            refreshIndex(with: result.payload)
+            try present(result, disk: disk)
             if deviceKeyNeedsRepair { await repairDeviceKey(result.key) }
         }
         didUnlock()
@@ -342,8 +390,7 @@ final class VaultState {
             // Do not start sync on the first open of a restored snapshot.
             // Subsequent edits or a manual sync use the newly persisted binding.
             if generation == lockGeneration {
-                opened = result
-                refreshIndex(with: result.payload)
+                try present(result, disk: disk)
                 if restored == nil { pendingKeyExport = try result.key.export() }
             }
             exists = disk.exists
@@ -361,15 +408,14 @@ final class VaultState {
             guard generation == lockGeneration else { return }
             clearShortKeyRetry()
             invalidateWindowCredential()
-            opened = restored
-            refreshIndex(with: restored.payload)
+            try present(restored, disk: disk)
             if deviceKeyNeedsRepair { await repairDeviceKey(restored.key) }
         }
         didUnlock()
     }
 
     func deviceUnlock() async {
-        guard let disk, foreground, opened == nil else { return }
+        guard let disk, foreground, !sessionOpen else { return }
         await perform { generation in
             let shared = systemFill
             deviceUnlockIssue = nil
@@ -404,23 +450,51 @@ final class VaultState {
                 do {
                     let scope = space
                     let ids = recent
-                    let (result, summary, prepared, decoded) = try await Task.detached(priority: .userInitiated) {
-                        let (open, prepared) = try await preparation.value
-                        let result = try open(key)
-                        let decoded = ContinuousClock.now
-                        let summary = HomeSummary(payload: result.payload, space: scope, recentIDs: ids)
-                        return (result, summary, prepared, decoded)
-                    }.value
-                    guard foreground, lockGeneration == generation else { return }
-                    unlockTiming = UnlockTiming(start: start, prepared: prepared, verified: verified,
-                                                decoded: decoded, ready: .now)
-                    awaitingActivation = true
-                    opened = result
-                    cachedHome = summary
-                    prepareWindowCredential()
-                    deviceKeyNeedsRepair = false
-                    clearShortKeyRetry()
-                    refreshIndex(with: result.payload)
+                    let fingerprint = try disk.vaultFingerprint()
+                    if let cached = opened, cached.key.id == key.id, cachedFingerprint == fingerprint {
+                        let summary = HomeSummary(payload: cached.payload, space: scope, recentIDs: ids)
+                        unlockTiming = UnlockTiming(start: start, prepared: verified, verified: verified,
+                                                    decoded: verified, ready: .now)
+                        awaitingActivation = true
+                        sessionOpen = true
+                        catalogPayload = nil
+                        cachedHome = summary
+                        prepareWindowCredential()
+                        deviceKeyNeedsRepair = false
+                        clearShortKeyRetry()
+                        refreshIndex(with: cached.payload)
+                    } else if let payload = try? disk.loadCatalog() {
+                        let summary = HomeSummary(payload: payload, space: scope, recentIDs: ids)
+                        unlockTiming = UnlockTiming(start: start, prepared: verified, verified: verified,
+                                                    decoded: verified, ready: .now)
+                        awaitingActivation = true
+                        sessionOpen = true
+                        catalogPayload = payload
+                        cachedFingerprint = fingerprint
+                        cachedHome = summary
+                        deviceKeyNeedsRepair = false
+                        clearShortKeyRetry()
+                        refreshIndex(with: payload)
+                        startHydration(disk: disk, key: key, generation: generation)
+                    } else {
+                        let (result, summary, prepared, decoded) = try await Task.detached(priority: .userInitiated) {
+                            let (open, prepared) = try await preparation.value
+                            let result = try open(key)
+                            let decoded = ContinuousClock.now
+                            let summary = HomeSummary(payload: result.payload, space: scope, recentIDs: ids)
+                            return (result, summary, prepared, decoded)
+                        }.value
+                        guard foreground, lockGeneration == generation else { return }
+                        try disk.storeCatalog(result.payload, keyID: result.key.id)
+                        unlockTiming = UnlockTiming(start: start, prepared: prepared, verified: verified,
+                                                    decoded: decoded, ready: .now)
+                        awaitingActivation = true
+                        try present(result, disk: disk)
+                        cachedHome = summary
+                        prepareWindowCredential()
+                        deviceKeyNeedsRepair = false
+                        clearShortKeyRetry()
+                    }
                 } catch VaultError.wrongKey {
                     guard lockGeneration == generation else { return }
                     deviceKeyNeedsRepair = true
@@ -443,7 +517,7 @@ final class VaultState {
     }
 
     func changeShortKey(current: String, new: String) async -> Bool {
-        guard let disk, opened != nil, VaultDisk.validNumericShortKey(new) else { return false }
+        guard let disk, vaultReady, VaultDisk.validNumericShortKey(new) else { return false }
         var changed = false
         await perform { _ in
             try await Task.detached(priority: .userInitiated) { try disk.changeShortKey(current: current, new: new) }.value
@@ -558,7 +632,7 @@ final class VaultState {
     }
 
     func loadRecentlyDeleted() throws -> [VaultItem] {
-        guard !busy, let disk, let opened else { throw VaultError.unavailable }
+        guard !busy, let disk, sessionOpen, let opened else { throw VaultError.unavailable }
         let tombstones = Dictionary(uniqueKeysWithValues: opened.payload.entries.compactMap { item in
             item.deletedAt.map { (item.id, $0) }
         })
@@ -579,12 +653,12 @@ final class VaultState {
     }
 
     func previousBackup() throws -> Data {
-        guard opened != nil, let disk else { throw VaultError.unavailable }
+        guard vaultReady, let disk else { throw VaultError.unavailable }
         return try disk.previousBackup()
     }
 
     func previewRestore(file: Data, keyFile: Data?, restoredKey: VaultKey? = nil) throws -> RestorePreview {
-        guard let opened else { throw VaultError.noVault }
+        guard vaultReady, let opened else { throw VaultError.noVault }
         let key = try restoredKey ?? keyFile.map { try VaultKey(file: $0) } ?? opened.key
         let payload = try VaultArchive(file: file).open(key: key)
         return RestorePreview(current: opened.payload, restored: payload)
@@ -603,18 +677,20 @@ final class VaultState {
     }
 
     func change(recentlyDeleted: [VaultItem]? = nil, _ mutation: (inout VaultPayload) -> Void) throws {
-        guard !busy, let disk, var vault = opened else { throw VaultError.unavailable }
+        guard !busy, let disk, sessionOpen, var vault = opened else { throw VaultError.unavailable }
         mutation(&vault.payload)
         if binding != nil { setSyncPending(true) }
         try disk.save(vault, recentlyDeleted: recentlyDeleted)
         opened = vault
+        catalogPayload = nil
+        cachedFingerprint = try? disk.vaultFingerprint()
         refreshIndex(with: vault.payload)
         scheduleObjectBackup(vault)
         scheduleSync()
     }
 
     func didUnlock() {
-        guard opened != nil, !busy else { return }
+        guard sessionOpen, opened != nil, !busy else { return }
         if systemFill, let opened {
             do {
                 let pending = try PasskeyInbox.pending(key: opened.key)
@@ -647,13 +723,13 @@ final class VaultState {
     }
 
     private func scheduleSync() {
-        guard automaticSyncTask == nil, foreground, binding != nil, opened != nil,
+        guard automaticSyncTask == nil, foreground, binding != nil, sessionOpen, opened != nil,
               !restoreRequiresManualSync, recovery == nil else { return }
         automaticSyncTask = Task {
             defer { if !Task.isCancelled { automaticSyncTask = nil } }
             for delay in [1, 4, 15, 45] {
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-                guard foreground, opened != nil, !restoreRequiresManualSync, recovery == nil else { return }
+                guard foreground, sessionOpen, opened != nil, !restoreRequiresManualSync, recovery == nil else { return }
                 if busy { continue }
                 var retry = false
                 await perform { generation in
@@ -668,7 +744,7 @@ final class VaultState {
     }
 
     func toggleFavorite(_ id: UUID) {
-        guard var item = items.first(where: { $0.id == id }) else { return }
+        guard vaultReady, var item = items.first(where: { $0.id == id }) else { return }
         item.favorite.toggle()
         do { try save(item) } catch { message = error.localizedDescription }
     }
@@ -772,10 +848,9 @@ final class VaultState {
             if refreshDeviceKey { await repairDeviceKey(vault.key) }
             guard generation == lockGeneration else { return }
             invalidateWindowCredential()
-            opened = vault
+            try present(vault, disk: disk)
             self.recovery = nil
             completedRecovery += 1
-            refreshIndex(with: merged)
             try await sync(generation: generation)
         }
     }
@@ -798,12 +873,11 @@ final class VaultState {
             if refreshDeviceKey { await repairDeviceKey(key) }
             guard generation == lockGeneration else { return }
             invalidateWindowCredential()
-            opened = restored
+            try present(restored, disk: disk)
             if binding != nil {
                 setRestoreSyncPause(true)
                 syncStatusText = "已恢复本机备份。请在确认内容后手动同步。"
             }
-            refreshIndex(with: restored.payload)
         }
     }
 
@@ -855,7 +929,7 @@ final class VaultState {
         objectTask = Task {
             defer { objectTask = nil }
             while let snapshot = pendingBackup, let configuration = objectConfig(),
-                  configuration.automatic, foreground, opened != nil, !Task.isCancelled {
+                  configuration.automatic, foreground, sessionOpen, opened != nil, !Task.isCancelled {
                 pendingBackup = nil
                 do {
                     try await ObjectBackup(configuration: configuration).upload(snapshot)
@@ -878,6 +952,8 @@ final class VaultState {
             if result.payload != opened.payload {
                 try disk.save(result)
                 self.opened = result
+                catalogPayload = nil
+                cachedFingerprint = try? disk.vaultFingerprint()
                 scheduleObjectBackup(result)
                 refreshIndex(with: result.payload)
             }
